@@ -1,0 +1,132 @@
+#!/usr/bin/env bash
+# Launch Claude Code directly against the local SSH-tunneled inference server
+# running on Google Colab (H100/G4 TensorFold Zig or A100/L4/T4 ExLlamaV3).
+#
+# Both TensorFold (`tensorfold-native`) and the EXL3 gateway (`exl3_gateway.py`)
+# serve Anthropic /v1/messages and /v1/messages/count_tokens on the same loopback
+# port as OpenAI /v1/chat/completions, authenticated via TENSORFOLD_API_KEY
+# (accepted in both `x-api-key` and `Authorization: Bearer`). Auto-detects the
+# active served model from /v1/models (Cyber-Frost-35B-FP8, Qwen4-35B-FP8,
+# Cyber-Frost-35B-EXL3, Qwen4-35B-EXL3, or Qwen3.8-Flash-Next) and reads live
+# context_length from /health when available.
+#
+# Usage:
+#   ./colabccc                          # interactive Claude Code (auto-detects model + context)
+#   ./colabccc -p 'task'                # one-shot
+#   COLABCCC_1M=1 ./colabccc            # when the Colab server was started at 1M context (or YARN=1)
+#   COLABCCC_EFFORT=medium ./colabccc   # low | medium | high | max (default: high)
+#   COLABCCC_SKIP_PERMISSIONS=0 ./colabccc  # require interactive tool permission prompts
+#   COLAB_PORT=8001 ./colabccc          # connect to a custom tunnel port
+
+set -euo pipefail
+
+if [[ -d "${HOME}/.local/bin" && ":${PATH}:" != *":${HOME}/.local/bin:"* ]]; then
+  export PATH="${HOME}/.local/bin:${PATH}"
+fi
+
+CLAUDE_BIN="${CLAUDE_BIN_OVERRIDE:-$(command -v claude 2>/dev/null || true)}"
+if [[ -z "${CLAUDE_BIN}" ]]; then
+  printf 'colabccc: Claude Code CLI (claude) was not found on PATH.\n' >&2
+  printf 'Install Claude Code first:\n' >&2
+  printf '  curl -fsSL https://claude.ai/install.sh | bash\n' >&2
+  printf '  # or: npm install -g @anthropic-ai/claude-code\n' >&2
+  exit 127
+fi
+
+default_port="${COLAB_PORT:-8000}"
+api_key="${COLABCCC_API_KEY:-${TENSORFOLD_API_KEY:-colab-local-dev}}"
+anthropic_base="${COLABCCC_BASE_URL:-http://127.0.0.1:${default_port}}"
+anthropic_base="${anthropic_base%/}"
+
+health_json=""
+if ! health_json=$(curl -sf --max-time 2 "${anthropic_base}/health" 2>/dev/null); then
+  printf 'colabccc: %s/health is unreachable.\n' "${anthropic_base}" >&2
+  printf 'Start the Colab GPU server and SSH tunnel first:\n' >&2
+  printf '  ./run.sh\n' >&2
+  printf '  # or server+tunnel only: ./operate.sh up\n' >&2
+  exit 1
+fi
+
+route="${COLABCCC_MODEL:-}"
+if [[ -z "${route}" ]]; then
+  route=$(curl -sf --max-time 3 "${anthropic_base}/v1/models" \
+    -H "Authorization: Bearer ${api_key}" | \
+    python3 -c 'import json,sys; d=json.load(sys.stdin).get("data") or []; print(d[0]["id"] if d else "")' 2>/dev/null || true)
+  [[ -n "${route}" ]] || route="Cyber-Frost-35B-EXL3"
+fi
+
+health_ctx=""
+health_ctx=$(printf '%s' "${health_json}" | \
+  python3 -c 'import json,sys; d=json.load(sys.stdin); c=d.get("context_length"); print(int(c) if isinstance(c, (int, float)) and c > 0 else "")' 2>/dev/null || true)
+
+max_ctx=262144
+compact_window=200000
+backend_label="Colab TensorFold"
+case "${route}" in
+  Cyber-Frost-*-EXL3|Qwen4-*-EXL3)
+    backend_label="Colab ExLlamaV3"
+    if [[ -n "${health_ctx}" ]]; then
+      max_ctx="${health_ctx}"
+    else
+      max_ctx=131072
+    fi
+    compact_window=$(( max_ctx * 80 / 100 ))
+    ;;
+  Cyber-Frost-*|Qwen4-*)
+    max_ctx=524288
+    compact_window=420000
+    if [[ "${COLABCCC_1M:-0}" == 1 || "${COLABCCC_YARN:-0}" == 1 ]]; then
+      max_ctx=1048576
+      compact_window=850000
+    fi
+    ;;
+  *)
+    if [[ "${COLABCCC_YARN:-0}" == 1 || "${COLABCCC_1M:-0}" == 1 ]]; then
+      max_ctx=1000000
+      compact_window=850000
+    fi
+    ;;
+esac
+
+unset_args=(-u ANTHROPIC_API_KEY -u DISABLE_COMPACT -u DISABLE_AUTO_COMPACT)
+envv=(
+  "CLAUDE_CODE_MAX_CONTEXT_TOKENS=${COLABCCC_MAX_CONTEXT_TOKENS:-${max_ctx}}"
+  "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=${COLABCCC_AUTOCOMPACT_PCT:-85}"
+  "BASH_MAX_OUTPUT_LENGTH=${COLABCCC_BASH_MAX_OUTPUT_LENGTH:-30000}"
+  "MAX_MCP_OUTPUT_TOKENS=${COLABCCC_MAX_MCP_OUTPUT_TOKENS:-25000}"
+  "CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS=${COLABCCC_FILE_READ_MAX_TOKENS:-25000}"
+  "CLAUDE_CODE_MAX_OUTPUT_TOKENS=${COLABCCC_MAX_OUTPUT_TOKENS:-32000}"
+  "ANTHROPIC_BASE_URL=${anthropic_base}"
+  "ANTHROPIC_AUTH_TOKEN=${api_key}"
+  "ANTHROPIC_MODEL=${route}"
+  "ANTHROPIC_DEFAULT_OPUS_MODEL=${route}"
+  "ANTHROPIC_DEFAULT_SONNET_MODEL=${route}"
+  "ANTHROPIC_DEFAULT_HAIKU_MODEL=${route}"
+  "ANTHROPIC_SMALL_FAST_MODEL=${route}"
+  "CLAUDE_CODE_SUBAGENT_MODEL=${route}"
+  "CLAUDE_CODE_EFFORT_LEVEL=${COLABCCC_EFFORT:-high}"
+  "ANTHROPIC_CUSTOM_MODEL_OPTION=${route}"
+  "ANTHROPIC_CUSTOM_MODEL_OPTION_NAME=${route} (${backend_label})"
+  "ANTHROPIC_CUSTOM_MODEL_OPTION_SUPPORTED_CAPABILITIES=tool_use,vision"
+)
+
+# Claude Code enforces a 100k floor on CLAUDE_CODE_AUTO_COMPACT_WINDOW and warns below it
+# (e.g. 64K T4 sessions); omit/unset the var unless >=100k or explicitly overridden.
+effective_compact="${COLABCCC_AUTOCOMPACT_WINDOW:-}"
+if [[ -z "${effective_compact}" ]] && (( compact_window >= 100000 )); then
+  effective_compact="${compact_window}"
+fi
+if [[ -n "${effective_compact}" ]]; then
+  envv+=("CLAUDE_CODE_AUTO_COMPACT_WINDOW=${effective_compact}")
+else
+  unset_args+=(-u CLAUDE_CODE_AUTO_COMPACT_WINDOW)
+fi
+
+perm_args=()
+if [[ "${COLABCCC_SKIP_PERMISSIONS:-1}" == "1" ]]; then
+  perm_args+=(--dangerously-skip-permissions)
+fi
+
+exec env "${unset_args[@]}" \
+  "${envv[@]}" \
+  "${CLAUDE_BIN}" ${perm_args[@]+"${perm_args[@]}"} --model "${route}" "$@"
