@@ -224,8 +224,8 @@ Google Colab runtimes execute inside unprivileged containers **without `dockerd`
 
 | `MODEL_PROFILE` (aliases) | Engine & Pinned Checkpoints | Supported GPUs | Context & Notes |
 | --- | --- | --- | --- |
-| **`cyber`** *(default)* (`cyber-frost`) | **H100/G4:** `Blackfrost-AI/Cyber-Frost-35B-FP8` + `Cyber-Frost-35B-DFlash2` (TensorFold)<br/>**A100/L4/T4:** `Mia-AiLab/Cyber-Frost-35B-EXL3-{24GB,3.5bpw,2.0bpw}` (ExLlamaV3 `v1.7.0` + MTP) | **`H100 -> G4 -> A100 -> L4`** (+ `T4`) | Ungated Apache-2.0; zero compile on A100/L4/T4 |
-| **`qwen4`** | **H100/G4:** `Qwen/Qwen4-35B-A3B-FP8` + `RadixArk/Qwen4-35B-A3B-Dflash2`<br/>**A100/L4/T4:** `Mia-AiLab/Qwen4-35B-A3B-EXL3-{24GB,3.5bpw,2.0bpw}` | **`H100 -> G4 -> A100 -> L4`** (+ `T4`) | Stock Qwen4-35B-A3B; ungated Apache-2.0 |
+| **`cyber`** *(default)* (`cyber-frost`) | **H100/G4:** `Blackfrost-AI/Cyber-Frost-35B-FP8` + `Cyber-Frost-35B-DFlash2` (TensorFold)<br/>**A100/L4/T4:** `Mia-AiLab/Cyber-Frost-35B-EXL3-{24GB,3.5bpw,2.0bpw}` (ExLlamaV3 `v1.7.0` + MTP) | **`H100 -> G4 -> A100 -> L4`** *(+ `T4` via `--gpu T4`)* | Ungated Apache-2.0; zero compile on A100/L4/T4 |
+| **`qwen4`** | **H100/G4:** `Qwen/Qwen4-35B-A3B-FP8` + `RadixArk/Qwen4-35B-A3B-Dflash2`<br/>**A100/L4/T4:** `Mia-AiLab/Qwen4-35B-A3B-EXL3-{24GB,3.5bpw,2.0bpw}` | **`H100 -> G4 -> A100 -> L4`** *(+ `T4` via `--gpu T4`)* | Stock Qwen4-35B-A3B; ungated Apache-2.0 |
 | **`cyber-frost-35b-fp8`** | [`Blackfrost-AI/Cyber-Frost-35B-FP8`][cyber-frost-hf] @ `dd99f578` + bundled `dflash2/` | Strict **`H100`** & **`G4`** | `512K` (`1M` max), `PARALLEL=8` (`H100`) / `12` (`G4`) |
 | **`qwen4-35b-fp8`** (`qwen4-fp8`) | [`Qwen/Qwen4-35B-A3B-FP8`][qwen4-hf] @ `4d35041f` + [`RadixArk/Qwen4-35B-A3B-Dflash2`][qwen4-dflash-hf] | Strict **`H100`** & **`G4`** | `512K` (`1M` max), `PARALLEL=8` (`H100`) / `12` (`G4`) |
 | **`cyber-frost-35b-exl3`** (`cyber-exl3`) | [`Mia-AiLab/Cyber-Frost-35B-EXL3-{24GB,3.5bpw,2.0bpw}`][cyber-exl3-24gb] via `exllamav3 v1.7.0` + [`exl3_gateway.py`](exl3_gateway.py) | **`A100`**, **`L4`**, **`T4`** (`sm_75+`) | `512K` (`A100` 80G) / `256K` (`A100` 40G) / `128K` (`L4`) / `64K` (`T4`), `-cq 4` |
@@ -361,6 +361,7 @@ ssh colab-cyber                   # reuses active ControlMaster (no HTTP 429)
 | `CACHE_WEIGHTS_ON_DRIVE` | `0` | Set `1` (or `--cache-weights`) to mirror downloaded HF snapshots to Google Drive |
 | `COLABCCC_EFFORT` | `high` | Claude Code reasoning effort (`low`, `medium`, `high`, `max`) |
 | `COLABCCC_PERMISSION_MODE` | `acceptEdits` | Safe default permission mode (auto-allows project edits, confirms shell commands; press `Shift+Tab` in UI to toggle bypass) |
+| `COLABCCC_ALLOW_SKIP_TOGGLE` | `1` | Set `0` to omit `--allow-dangerously-skip-permissions` and disable the in-UI `Shift+Tab` bypass toggle |
 | `COLABCCC_SKIP_PERMISSIONS` | `0` | Set `1` (or pass `--yolo`) to launch Claude Code with `--dangerously-skip-permissions` |
 
 ### Isolated Headless ADC (Autonomous Agents)

@@ -38,6 +38,15 @@ default_port="${COLAB_PORT:-8000}"
 anthropic_base="${COLABCCC_BASE_URL:-http://127.0.0.1:${default_port}}"
 anthropic_base="${anthropic_base%/}"
 
+health_json=""
+if ! health_json=$(curl -sf --max-time 2 "${anthropic_base}/health" 2>/dev/null); then
+  printf 'colabccc: %s/health is unreachable.\n' "${anthropic_base}" >&2
+  printf 'Start the Colab GPU server and SSH tunnel first:\n' >&2
+  printf '  ./run.sh\n' >&2
+  printf '  # or server+tunnel only: ./operate.sh up\n' >&2
+  exit 1
+fi
+
 _file_mode_octal() {
   if stat -c '%a' "$1" >/dev/null 2>&1; then
     stat -c '%a' "$1"
@@ -77,22 +86,16 @@ if [[ -z "${api_key}" ]]; then
     chmod 700 "${api_key_dir}"
     (
       umask 077
-      tmp_key="${api_key_file}.tmp.$$"
-      python3 -c 'import secrets; print(secrets.token_urlsafe(32))' > "${tmp_key}"
+      tmp_key=$(mktemp "${api_key_file}.tmp.XXXXXX")
+      if ! python3 -c 'import secrets; print(secrets.token_urlsafe(32))' > "${tmp_key}"; then
+        rm -f "${tmp_key}"
+        exit 1
+      fi
       chmod 600 "${tmp_key}"
       mv -f "${tmp_key}" "${api_key_file}"
     )
     api_key=$(tr -d '\r\n' < "${api_key_file}")
   fi
-fi
-
-health_json=""
-if ! health_json=$(curl -sf --max-time 2 "${anthropic_base}/health" 2>/dev/null); then
-  printf 'colabccc: %s/health is unreachable.\n' "${anthropic_base}" >&2
-  printf 'Start the Colab GPU server and SSH tunnel first:\n' >&2
-  printf '  ./run.sh\n' >&2
-  printf '  # or server+tunnel only: ./operate.sh up\n' >&2
-  exit 1
 fi
 
 route="${COLABCCC_MODEL:-}"

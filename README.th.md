@@ -224,8 +224,8 @@ Google Colab VM รันอยู่ใน unprivileged container ที่ **�
 
 | `MODEL_PROFILE` (และชื่อย่อ) | Engine & Checkpoint (Pinned SHA) | การ์ดที่รองรับ | Context & หมายเหตุ |
 | --- | --- | --- | --- |
-| **`cyber`** *(ค่าเริ่มต้น)* (`cyber-frost`) | **H100/G4:** `Blackfrost-AI/Cyber-Frost-35B-FP8` + `Cyber-Frost-35B-DFlash2` (TensorFold)<br/>**A100/L4/T4:** `Mia-AiLab/Cyber-Frost-35B-EXL3-{24GB,3.5bpw,2.0bpw}` (ExLlamaV3 `v1.7.0` + MTP) | **`H100 -> G4 -> A100 -> L4`** (+ `T4`) | Apache-2.0 ไม่ต้องใช้ `HF_TOKEN`; ไม่ต้องคอมไพล์บน A100/L4/T4 |
-| **`qwen4`** | **H100/G4:** `Qwen/Qwen4-35B-A3B-FP8` + `RadixArk/Qwen4-35B-A3B-Dflash2`<br/>**A100/L4/T4:** `Mia-AiLab/Qwen4-35B-A3B-EXL3-{24GB,3.5bpw,2.0bpw}` | **`H100 -> G4 -> A100 -> L4`** (+ `T4`) | รุ่นมาตรฐาน Qwen4-35B-A3B, Apache-2.0 ไม่ต้องใช้ `HF_TOKEN` |
+| **`cyber`** *(ค่าเริ่มต้น)* (`cyber-frost`) | **H100/G4:** `Blackfrost-AI/Cyber-Frost-35B-FP8` + `Cyber-Frost-35B-DFlash2` (TensorFold)<br/>**A100/L4/T4:** `Mia-AiLab/Cyber-Frost-35B-EXL3-{24GB,3.5bpw,2.0bpw}` (ExLlamaV3 `v1.7.0` + MTP) | **`H100 -> G4 -> A100 -> L4`** *(+ `T4` เมื่อส่ง `--gpu T4`)* | Apache-2.0 ไม่ต้องใช้ `HF_TOKEN`; ไม่ต้องคอมไพล์บน A100/L4/T4 |
+| **`qwen4`** | **H100/G4:** `Qwen/Qwen4-35B-A3B-FP8` + `RadixArk/Qwen4-35B-A3B-Dflash2`<br/>**A100/L4/T4:** `Mia-AiLab/Qwen4-35B-A3B-EXL3-{24GB,3.5bpw,2.0bpw}` | **`H100 -> G4 -> A100 -> L4`** *(+ `T4` เมื่อส่ง `--gpu T4`)* | รุ่นมาตรฐาน Qwen4-35B-A3B, Apache-2.0 ไม่ต้องใช้ `HF_TOKEN` |
 | **`cyber-frost-35b-fp8`** | [`Blackfrost-AI/Cyber-Frost-35B-FP8`][cyber-frost-hf] @ `dd99f578` + bundled `dflash2/` | เฉพาะ **`H100`** & **`G4`** | `512K` (สูงสุด `1M`), `PARALLEL=8` (`H100`) / `12` (`G4`) |
 | **`qwen4-35b-fp8`** (`qwen4-fp8`) | [`Qwen/Qwen4-35B-A3B-FP8`][qwen4-hf] @ `4d35041f` + [`RadixArk/Qwen4-35B-A3B-Dflash2`][qwen4-dflash-hf] | เฉพาะ **`H100`** & **`G4`** | `512K` (สูงสุด `1M`), `PARALLEL=8` (`H100`) / `12` (`G4`) |
 | **`cyber-frost-35b-exl3`** (`cyber-exl3`) | [`Mia-AiLab/Cyber-Frost-35B-EXL3-{24GB,3.5bpw,2.0bpw}`][cyber-exl3-24gb] via `exllamav3 v1.7.0` + [`exl3_gateway.py`](exl3_gateway.py) | **`A100`**, **`L4`**, **`T4`** (`sm_75+`) | `512K` (`A100` 80G) / `256K` (`A100` 40G) / `128K` (`L4`) / `64K` (`T4`), `-cq 4` |
@@ -361,6 +361,7 @@ ssh colab-cyber                   # เกาะ ControlMaster เดิมไ�
 | `CACHE_WEIGHTS_ON_DRIVE` | `0` | ตั้ง `1` (หรือ `--cache-weights`) เพื่อสำรองไฟล์ Weight ลง Google Drive |
 | `COLABCCC_EFFORT` | `high` | ระดับการคิดของ Claude Code (`low`, `medium`, `high`, `max`) |
 | `COLABCCC_PERMISSION_MODE` | `acceptEdits` | โหมดสิทธิ์เริ่มต้นแบบปลอดภัย (แก้ไฟล์อัตโนมัติ ถามก่อนรัน shell; กด `Shift+Tab` ใน UI เพื่อสลับโหมด bypass ได้) |
+| `COLABCCC_ALLOW_SKIP_TOGGLE` | `1` | ตั้ง `0` หากต้องการปิด `--allow-dangerously-skip-permissions` (ไม่ให้กด `Shift+Tab` เปิด bypass ใน UI) |
 | `COLABCCC_SKIP_PERMISSIONS` | `0` | ตั้ง `1` (หรือส่ง `--yolo`) เพื่อเปิด `--dangerously-skip-permissions` เต็มรูปแบบ |
 
 ### ตั้งค่า Headless ADC แยกจากบัญชีงาน (`gcloud`)

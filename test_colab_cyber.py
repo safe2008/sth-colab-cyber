@@ -901,7 +901,7 @@ class OperateTests(unittest.TestCase):
             '    cmd="$*"\n'
             f'    printf "%s\\n" "$cmd" >> "{ssh_cmds}"\n'
             '    case "$cmd" in\n'
-            f'      *"cat > /run/colab-cyber.env"*) cat > "{captured_env}" ;;\n'
+            f'      *"/run/.colab-cyber.env.tmp."*) cat > "{captured_env}" ;;\n'
             '      *"/content/colab-cyber/.serve.sh.tmp."* | *"/content/colab-cyber/.exl3_gateway.py.tmp."*) cat > /dev/null ;;\n'
             '    esac\n'
             '    exit 0\n'
@@ -958,13 +958,37 @@ class OperateTests(unittest.TestCase):
         ssh_log = ssh_cmds.read_text(encoding="utf-8")
         self.assertIn('mv -f "$tmp" /content/colab-cyber/serve.sh', ssh_log)
         self.assertIn('mv -f "$tmp" /content/colab-cyber/exl3_gateway.py', ssh_log)
+        self.assertIn('mv -f "$tmp" /run/colab-cyber.env', ssh_log)
+        self.assertIn("chmod 0700 /run/colab-cyber", ssh_log)
         self.assertNotIn("/content/drive/MyDrive/colab-cyber/", ssh_log)
         self.assertIn("rm -f /run/colab-cyber.env", ssh_log)
         self.assertIn("/run/colab-cyber/serve.log", ssh_log)
         self.assertIn("tmux new-session -d -s colab-cyber", ssh_log)
         self.assertTrue(tunnel_flag.is_file())
 
-        # Negative control: world-readable API key file must fail closed.
+        # Negative control 1: /health 200 but /v1/models 401 (stale rotated key in tmux) must fail closed.
+        stub_curl.write_text(
+            "#!/bin/sh\n"
+            'case "$*" in\n'
+            '  */health*) printf \'{"ok": true, "context_length": 262144}\\n\'; exit 0 ;;\n'
+            '  */v1/models*) exit 22 ;;\n'
+            '  *) exit 0 ;;\n'
+            'esac\n',
+            encoding="utf-8",
+        )
+        res_stale_key = self.run_operate(
+            "up",
+            extra_env={
+                "PATH": f"{fake_bin}:{os.environ['PATH']}",
+                "COLAB_BIN_OVERRIDE": str(stub_colab),
+                "CYBER": "1",
+                "WAIT_TIMEOUT": "10",
+            },
+        )
+        self.assertNotEqual(res_stale_key.returncode, 0)
+        self.assertIn("--restart", res_stale_key.stderr)
+
+        # Negative control 2: world-readable API key file must fail closed.
         os.chmod(api_key_file, 0o644)
         res_bad_mode = self.run_operate(
             "up",
@@ -1320,6 +1344,7 @@ class ColabcccAndRunShTests(unittest.TestCase):
         )
         self.assertEqual(res_down.returncode, 1)
         self.assertIn("./run.sh", res_down.stderr)
+        self.assertFalse((self.home / ".config" / "colab-cyber" / "api_key").exists())
         stub_curl_down.unlink()
 
         # 2. Reachable /health + /v1/models auto-discovers model, context, COLAB_PORT, and strips ANTHROPIC_API_KEY.

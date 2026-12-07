@@ -169,8 +169,11 @@ resolve_or_create_api_key() {
   chmod 700 "$key_dir"
   (
     umask 077
-    tmp_key="${API_KEY_FILE}.tmp.$$"
-    python3 -c 'import secrets; print(secrets.token_urlsafe(32))' > "$tmp_key"
+    tmp_key=$(mktemp "${API_KEY_FILE}.tmp.XXXXXX")
+    if ! python3 -c 'import secrets; print(secrets.token_urlsafe(32))' > "$tmp_key"; then
+      rm -f "$tmp_key"
+      exit 1
+    fi
     chmod 600 "$tmp_key"
     mv -f "$tmp_key" "$API_KEY_FILE"
   )
@@ -437,7 +440,7 @@ run_ssh_tunnel() {
   chmod 700 "${HOME}/.ssh"
   if ssh_alias_configured; then
     ( umask 077; exec ssh "$@" -- "$SSH_ALIAS" )
-    return $?
+    return
   fi
   local bin key_info priv_key auth_flag=""
   bin=$(resolve_colab_bin) || die "colab CLI not found"
@@ -1004,15 +1007,18 @@ cmd_up() {
     if [[ -n "${MEMORY_RESERVE_GIB:-}" ]]; then printf 'MEMORY_RESERVE_GIB=%q\n' "$MEMORY_RESERVE_GIB"; fi
     if [[ -n "${CACHE_WEIGHTS_ON_DRIVE:-}" ]]; then printf 'CACHE_WEIGHTS_ON_DRIVE=%q\n' "$CACHE_WEIGHTS_ON_DRIVE"; fi
     :
-  } | vm_ssh 'umask 077 && cat > /run/colab-cyber.env && chmod 0600 /run/colab-cyber.env'
+  } | {
+    # shellcheck disable=SC2016
+    vm_ssh 'umask 077 && tmp=/run/.colab-cyber.env.tmp.$$ && cat > "$tmp" && chmod 0600 "$tmp" && mv -f "$tmp" /run/colab-cyber.env'
+  }
 
   if [[ "$COLAB_RESTART" == 1 ]]; then
     log "Restarting existing tmux session 'colab-cyber' (COLAB_RESTART=1)"
-    vm_ssh 'if tmux has-session -t colab-cyber 2>/dev/null; then tmux kill-session -t colab-cyber; sleep 1; fi' </dev/null
+    vm_ssh "if tmux has-session -t colab-cyber 2>/dev/null; then tmux kill-session -t colab-cyber; for _i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do ss -ltn 'sport = :${PORT}' 2>/dev/null | grep -q LISTEN || break; sleep 1; done; fi" </dev/null
   fi
 
   log "Ensuring tmux session 'colab-cyber' is running on VM"
-  vm_ssh 'command -v tmux >/dev/null || (DEBIAN_FRONTEND=noninteractive apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends tmux); umask 077; mkdir -p -m 0700 /run/colab-cyber /content/colab-cyber; touch /run/colab-cyber/serve.log && chmod 0600 /run/colab-cyber/serve.log; rm -f /content/colab-cyber/serve.log && ln -s /run/colab-cyber/serve.log /content/colab-cyber/serve.log; if tmux has-session -t colab-cyber 2>/dev/null; then rm -f /run/colab-cyber.env; echo "tmux colab-cyber already running"; else tmux new-session -d -s colab-cyber "bash -lc '\''umask 077; set -a; source /run/colab-cyber.env; rm -f /run/colab-cyber.env; set +a; exec /content/colab-cyber/serve.sh serve 2>&1 | tee -a /run/colab-cyber/serve.log'\''"; echo "started tmux colab-cyber"; fi' </dev/null
+  vm_ssh 'command -v tmux >/dev/null || (DEBIAN_FRONTEND=noninteractive apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends tmux); umask 077; mkdir -p -m 0700 /run/colab-cyber /content/colab-cyber; chmod 0700 /run/colab-cyber; touch /run/colab-cyber/serve.log && chmod 0600 /run/colab-cyber/serve.log; rm -f /content/colab-cyber/serve.log && ln -s /run/colab-cyber/serve.log /content/colab-cyber/serve.log; if tmux has-session -t colab-cyber 2>/dev/null; then rm -f /run/colab-cyber.env; echo "tmux colab-cyber already running"; else tmux new-session -d -s colab-cyber "bash -lc '\''umask 077; set -a; source /run/colab-cyber.env; rm -f /run/colab-cyber.env; set +a; exec /content/colab-cyber/serve.sh serve 2>&1 | tee -a /run/colab-cyber/serve.log'\''"; echo "started tmux colab-cyber"; fi' </dev/null
 
   if ! run_ssh_tunnel -O check >/dev/null 2>&1; then
     log "Opening multiplexed SSH tunnel (-> 127.0.0.1:$PORT on $ALLOCATED_GPU)"
@@ -1046,6 +1052,10 @@ cmd_up() {
     fi
     sleep 3
   done
+  if ! curl -sf --max-time 5 "http://127.0.0.1:${PORT}/v1/models" \
+      -H "Authorization: Bearer ${TENSORFOLD_API_KEY}" >/dev/null 2>&1; then
+    die "Authenticated check on http://127.0.0.1:${PORT}/v1/models failed (running tmux session may be using a rotated API key). Re-run with: ./run.sh --restart"
+  fi
   log "READY: http://127.0.0.1:${PORT}/v1 (OpenAI + Anthropic /v1/messages) on $ALLOCATED_GPU ($effective_profile) live after $((SECONDS - start))s"
 }
 

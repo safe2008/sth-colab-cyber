@@ -50,7 +50,7 @@ def extract_api_key(headers: Mapping[str, str]) -> str | None:
 
 
 def has_disallowed_browser_origin(headers: Mapping[str, str]) -> bool:
-    """Reject cross-origin web browser requests against localhost loopback."""
+    """Reject web browser http(s)/null Origin or cross-site requests against loopback."""
     if os.environ.get("EXL3_ALLOW_BROWSER_ORIGIN") == "1":
         return False
     lowered = {str(k).lower(): str(v).strip() for k, v in headers.items()}
@@ -687,7 +687,7 @@ def _install_gateway_hooks(serve_openai: Any, exact_model_id: str | None) -> Non
                     "type": "error",
                     "error": {
                         "type": "permission_error",
-                        "message": "Cross-origin browser requests are not permitted",
+                        "message": "Browser Origin requests are not permitted",
                     },
                 },
                 status=403,
