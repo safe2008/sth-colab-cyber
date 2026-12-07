@@ -49,13 +49,39 @@ def extract_api_key(headers: Mapping[str, str]) -> str | None:
     return None
 
 
-def is_authorized(path: str, headers: Mapping[str, str], expected_key: str) -> bool:
-    """Return True when the route is public (/health) or headers match expected_key."""
+def has_disallowed_browser_origin(headers: Mapping[str, str]) -> bool:
+    """Reject cross-origin web browser requests against localhost loopback."""
+    if os.environ.get("EXL3_ALLOW_BROWSER_ORIGIN") == "1":
+        return False
+    lowered = {str(k).lower(): str(v).strip() for k, v in headers.items()}
+    origin = lowered.get("origin", "")
+    if origin:
+        low_origin = origin.lower()
+        if low_origin == "null" or low_origin.startswith(("http://", "https://")):
+            return True
+    sec_fetch_site = lowered.get("sec-fetch-site", "").lower()
+    return sec_fetch_site == "cross-site"
+
+
+def is_authorized(
+    path: str,
+    headers: Mapping[str, str],
+    expected_key: str,
+    *,
+    allow_empty_key: bool = False,
+) -> bool:
+    """Return True when the route is public (/health) or headers match expected_key.
+
+    Fails closed when expected_key is empty unless allow_empty_key=True, and
+    rejects web browser Origin / cross-site requests.
+    """
+    if has_disallowed_browser_origin(headers):
+        return False
     clean_path = path.split("?", 1)[0]
     if clean_path == "/health":
         return True
     if not expected_key:
-        return True
+        return allow_empty_key
     presented = extract_api_key(headers)
     if not presented:
         return False
@@ -648,11 +674,30 @@ def _install_gateway_hooks(serve_openai: Any, exact_model_id: str | None) -> Non
     from aiohttp import web
 
     expected_key = os.environ.get("TENSORFOLD_API_KEY") or os.environ.get("VLLM_API_KEY") or ""
+    allow_unauth = os.environ.get("ALLOW_UNAUTHENTICATED") == "1"
+    if not expected_key and not allow_unauth:
+        raise SystemExit("exl3_gateway.py: TENSORFOLD_API_KEY must be non-empty (or set ALLOW_UNAUTHENTICATED=1)")
     serve_openai.normalize_messages = normalize_messages_preserve_id
 
     @web.middleware
     async def auth_middleware(request: Any, handler: Any) -> Any:
-        if not is_authorized(request.path, request.headers, expected_key):
+        if has_disallowed_browser_origin(request.headers):
+            return web.json_response(
+                {
+                    "type": "error",
+                    "error": {
+                        "type": "permission_error",
+                        "message": "Cross-origin browser requests are not permitted",
+                    },
+                },
+                status=403,
+            )
+        if not is_authorized(
+            request.path,
+            request.headers,
+            expected_key,
+            allow_empty_key=allow_unauth,
+        ):
             return web.json_response(
                 {
                     "type": "error",

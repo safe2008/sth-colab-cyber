@@ -48,7 +48,8 @@
 #   EXL3_CACHE_QUANT=4            EXL3 integer KV cache bits (e.g. 4, 8, or 8,4; never "fp8")
 #   EXL3_DRAFT=mtp                EXL3 drafting mode (mtp | none | <dir>)
 #   EXL3_GRID_GB                  EXL3 VRAM budget in GB (auto-sized from free VRAM minus 1.5 GiB)
-#   TENSORFOLD_API_KEY            Shared secret for /v1/* auth (default colab-local-dev)
+#   TENSORFOLD_API_KEY            Shared secret for /v1/* auth (auto-generated 256-bit secret in ~/.config/colab-cyber/api_key, mode 0600)
+#   COLAB_API_KEY_FILE            Path to persisted 0600 API key file (default ~/.config/colab-cyber/api_key)
 #   HF_TOKEN                      Hugging Face token forwarded to VM tmpfs (/run); optional for Cyber-Frost/Qwen4
 #   NO_DRIVE=0                    Set 1 to skip interactive colab drivemount
 #   COLAB_RESTART=0               Set 1 to restart an existing tmux colab-cyber server in place (hot-reload scripts)
@@ -127,7 +128,56 @@ NO_DRIVE="${NO_DRIVE:-0}"
 COLAB_RESTART="${COLAB_RESTART:-0}"
 AUTO_SSH_KEY="${AUTO_SSH_KEY:-0}"
 COLAB_SMOKE="${COLAB_SMOKE:-0}"
-TENSORFOLD_API_KEY="${TENSORFOLD_API_KEY:-colab-local-dev}"
+TENSORFOLD_API_KEY="${TENSORFOLD_API_KEY:-}"
+API_KEY_FILE="${COLAB_API_KEY_FILE:-${HOME}/.config/colab-cyber/api_key}"
+
+file_mode_octal() {
+  if stat -c '%a' "$1" >/dev/null 2>&1; then
+    stat -c '%a' "$1"
+  else
+    stat -f '%Lp' "$1"
+  fi
+}
+
+file_uid() {
+  if stat -c '%u' "$1" >/dev/null 2>&1; then
+    stat -c '%u' "$1"
+  else
+    stat -f '%u' "$1"
+  fi
+}
+
+resolve_or_create_api_key() {
+  if [[ -n "$TENSORFOLD_API_KEY" ]]; then
+    return 0
+  fi
+  if [[ -f "$API_KEY_FILE" ]]; then
+    local mode owner me
+    mode=$(file_mode_octal "$API_KEY_FILE")
+    owner=$(file_uid "$API_KEY_FILE")
+    me=$(id -u)
+    if [[ "$owner" != "$me" ]] || [[ "$mode" != "600" && "$mode" != "400" ]]; then
+      die "$API_KEY_FILE must be owned by uid $me with mode 0600 (got uid $owner mode $mode); run: chmod 600 '$API_KEY_FILE'"
+    fi
+    TENSORFOLD_API_KEY=$(tr -d '\r\n' < "$API_KEY_FILE")
+    [[ -n "$TENSORFOLD_API_KEY" ]] || die "$API_KEY_FILE is empty; delete it to auto-generate a new 256-bit key or set TENSORFOLD_API_KEY"
+    return 0
+  fi
+  local key_dir
+  key_dir=$(dirname "$API_KEY_FILE")
+  mkdir -p "$key_dir"
+  chmod 700 "$key_dir"
+  (
+    umask 077
+    tmp_key="${API_KEY_FILE}.tmp.$$"
+    python3 -c 'import secrets; print(secrets.token_urlsafe(32))' > "$tmp_key"
+    chmod 600 "$tmp_key"
+    mv -f "$tmp_key" "$API_KEY_FILE"
+  )
+  TENSORFOLD_API_KEY=$(tr -d '\r\n' < "$API_KEY_FILE")
+  [[ -n "$TENSORFOLD_API_KEY" ]] || die "Failed to generate API key at $API_KEY_FILE"
+  log "Generated per-user 256-bit API key at $API_KEY_FILE (mode 0600)"
+}
 
 if [[ -n "$PROFILE_CLI" ]]; then
   MODEL_PROFILE_RAW="$PROFILE_CLI"
@@ -383,8 +433,10 @@ ssh_alias_configured() {
 
 # Run ssh using configured $SSH_ALIAS when present, or a self-contained ProxyCommand ControlMaster otherwise.
 run_ssh_tunnel() {
+  mkdir -p "${HOME}/.ssh"
+  chmod 700 "${HOME}/.ssh"
   if ssh_alias_configured; then
-    ssh "$@" -- "$SSH_ALIAS"
+    ( umask 077; exec ssh "$@" -- "$SSH_ALIAS" )
     return $?
   fi
   local bin key_info priv_key auth_flag=""
@@ -392,22 +444,25 @@ run_ssh_tunnel() {
   key_info=$(resolve_ssh_key)
   priv_key=${key_info%%|*}
   [[ -n "$AUTH_MODE" ]] && auth_flag="--auth=$AUTH_MODE "
-  ssh \
-    -S "${HOME}/.ssh/cm-colab-${SESSION}" \
-    -i "$priv_key" \
-    -o IdentitiesOnly=yes \
-    -o ControlMaster=auto \
-    -o ControlPersist=10m \
-    -o StrictHostKeyChecking=no \
-    -o UserKnownHostsFile=/dev/null \
-    -o LogLevel=ERROR \
-    -o ExitOnForwardFailure=yes \
-    -o ServerAliveInterval=30 \
-    -o ServerAliveCountMax=3 \
-    -o "ProxyCommand=${bin} ${auth_flag}ssh --proxy-mode -s ${SESSION} -i ${priv_key}" \
-    -L "127.0.0.1:${PORT}:127.0.0.1:${PORT}" \
-    "$@" \
-    root@colab-runtime
+  (
+    umask 077
+    exec ssh \
+      -S "${HOME}/.ssh/cm-colab-${SESSION}" \
+      -i "$priv_key" \
+      -o IdentitiesOnly=yes \
+      -o ControlMaster=auto \
+      -o ControlPersist=10m \
+      -o StrictHostKeyChecking=no \
+      -o UserKnownHostsFile=/dev/null \
+      -o LogLevel=ERROR \
+      -o ExitOnForwardFailure=yes \
+      -o ServerAliveInterval=30 \
+      -o ServerAliveCountMax=3 \
+      -o "ProxyCommand=${bin} ${auth_flag}ssh --proxy-mode -s ${SESSION} -i ${priv_key}" \
+      -L "127.0.0.1:${PORT}:127.0.0.1:${PORT}" \
+      "$@" \
+      root@colab-runtime
+  )
 }
 
 run_ssh_remote() {
@@ -892,6 +947,7 @@ cmd_up() {
   [[ -x "$SERVE_SCRIPT" ]] || die "Missing executable $SERVE_SCRIPT"
   [[ -f "$GATEWAY_SCRIPT" ]] || die "Missing $GATEWAY_SCRIPT"
   resolve_ssh_key >/dev/null
+  resolve_or_create_api_key
 
   log "Checking active Compute Unit balance"
   colab_cmd usage || warn "colab usage check failed; continuing"
@@ -903,15 +959,12 @@ cmd_up() {
   validate_profile_gpu "$effective_profile" "$ALLOCATED_GPU"
   log "Allocated $ALLOCATED_GPU; launching MODEL_PROFILE=$effective_profile"
 
-  local drive_ready=0
   if [[ "$NO_DRIVE" != 1 ]]; then
     if vm_ssh test -d /content/drive/MyDrive </dev/null >/dev/null 2>&1; then
-      drive_ready=1
       log "Google Drive already mounted at /content/drive/MyDrive"
     elif [[ -t 0 && -t 1 ]]; then
       log "Mounting Google Drive interactively (colab drivemount -s $SESSION)"
       colab_cmd drivemount -s "$SESSION"
-      drive_ready=1
     else
       die "Google Drive is not mounted and stdin/stdout is not a TTY. Run 'colab drivemount -s $SESSION' interactively first, or re-run with NO_DRIVE=1"
     fi
@@ -922,9 +975,6 @@ cmd_up() {
   vm_ssh 'mkdir -p /content/colab-cyber && tmp=/content/colab-cyber/.serve.sh.tmp.$$ && cat > "$tmp" && chmod 0755 "$tmp" && mv -f "$tmp" /content/colab-cyber/serve.sh' < "$SERVE_SCRIPT"
   # shellcheck disable=SC2016
   vm_ssh 'mkdir -p /content/colab-cyber && tmp=/content/colab-cyber/.exl3_gateway.py.tmp.$$ && cat > "$tmp" && chmod 0755 "$tmp" && mv -f "$tmp" /content/colab-cyber/exl3_gateway.py' < "$GATEWAY_SCRIPT"
-  if (( drive_ready == 1 )); then
-    vm_ssh 'mkdir -p /content/drive/MyDrive/colab-cyber && cp -f /content/colab-cyber/serve.sh /content/colab-cyber/exl3_gateway.py /content/drive/MyDrive/colab-cyber/' </dev/null
-  fi
 
   log "Writing runtime environment to VM tmpfs (/run/colab-cyber.env, mode 0600)"
   {
@@ -962,7 +1012,7 @@ cmd_up() {
   fi
 
   log "Ensuring tmux session 'colab-cyber' is running on VM"
-  vm_ssh 'command -v tmux >/dev/null || (DEBIAN_FRONTEND=noninteractive apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends tmux); if tmux has-session -t colab-cyber 2>/dev/null; then echo "tmux colab-cyber already running"; else tmux new-session -d -s colab-cyber "bash -lc '\''set -a; source /run/colab-cyber.env; set +a; exec /content/colab-cyber/serve.sh serve 2>&1 | tee -a /content/colab-cyber/serve.log'\''"; echo "started tmux colab-cyber"; fi' </dev/null
+  vm_ssh 'command -v tmux >/dev/null || (DEBIAN_FRONTEND=noninteractive apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends tmux); umask 077; mkdir -p -m 0700 /run/colab-cyber /content/colab-cyber; touch /run/colab-cyber/serve.log && chmod 0600 /run/colab-cyber/serve.log; rm -f /content/colab-cyber/serve.log && ln -s /run/colab-cyber/serve.log /content/colab-cyber/serve.log; if tmux has-session -t colab-cyber 2>/dev/null; then rm -f /run/colab-cyber.env; echo "tmux colab-cyber already running"; else tmux new-session -d -s colab-cyber "bash -lc '\''umask 077; set -a; source /run/colab-cyber.env; rm -f /run/colab-cyber.env; set +a; exec /content/colab-cyber/serve.sh serve 2>&1 | tee -a /run/colab-cyber/serve.log'\''"; echo "started tmux colab-cyber"; fi' </dev/null
 
   if ! run_ssh_tunnel -O check >/dev/null 2>&1; then
     log "Opening multiplexed SSH tunnel (-> 127.0.0.1:$PORT on $ALLOCATED_GPU)"
@@ -1028,6 +1078,7 @@ cmd_status() {
 }
 
 cmd_smoke() {
+  resolve_or_create_api_key
   local base="http://127.0.0.1:${PORT}"
   log "Running end-to-end smoke checks against $base"
 

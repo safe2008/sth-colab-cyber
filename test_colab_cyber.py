@@ -546,6 +546,81 @@ class ColabServeExl3Tests(unittest.TestCase):
         self.assertEqual(argv[argv.index("-cq") + 1], "8,4")
         self.assertEqual(argv[argv.index("-cs") + 1], "130816")
 
+    def test_exl3_wheel_sha256_pinning_and_tamper_rejection(self) -> None:
+        # 1. Verify pinned digest lookup succeeds for known v1.7.0 wheel and fails for unknown wheel.
+        whl = "exllamav3-1.7.0+cu128.torch2.10.0-cp313-cp313-linux_x86_64.whl"
+        lookup_ok = subprocess.run(
+            [
+                "/bin/bash",
+                "-c",
+                f'eval "$(sed -n "/^lookup_exl3_wheel_sha256()/,/^}}/p" "{SERVE_SH}")"; lookup_exl3_wheel_sha256 "{whl}"',
+            ],
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        self.assertEqual(lookup_ok.returncode, 0, msg=lookup_ok.stderr)
+        self.assertEqual(
+            lookup_ok.stdout.strip(),
+            "eab59d286d3053547197a338423cf6c64afb39cf30b5c955952395e731a15d50",
+        )
+
+        # 2. Exercise real ensure_exl3_runtime verification logic: corrupted Drive cache is discarded,
+        #    and tampered upstream download fails closed without installing or leaving .tmp behind.
+        wheels_dir = self.work / "wheels"
+        wheels_dir.mkdir(parents=True)
+        (wheels_dir / whl).write_bytes(b"corrupted-drive-cache")
+        script = textwrap.dedent(
+            f"""\
+            set -euo pipefail
+            WORK_ROOT={shlex.quote(str(self.work))}
+            DRIVE_ROOT={shlex.quote(str(self.drive))}
+            EXLLAMAV3_VERSION=1.7.0
+            eval "$(sed -n '/^restore_loggers()/,/^}}/p' {shlex.quote(str(SERVE_SH))})"
+            restore_loggers
+            eval "$(sed -n '/^sha256_tool()/,/^}}/p' {shlex.quote(str(SERVE_SH))})"
+            eval "$(sed -n '/^drive_mounted()/,/^}}/p' {shlex.quote(str(SERVE_SH))})"
+            eval "$(sed -n '/^lookup_exl3_wheel_sha256()/,/^}}/p' {shlex.quote(str(SERVE_SH))})"
+            eval "$(sed -n '/^ensure_exl3_runtime()/,/^}}/p' {shlex.quote(str(SERVE_SH))})"
+            uname() {{ echo x86_64; }}
+            ensure_exl3_kit() {{ :; }}
+            match_exl3_wheel_for_python() {{ echo {shlex.quote(whl)}; }}
+            python3() {{ return 1; }}
+            curl() {{
+              local out=""
+              while [[ $# -gt 0 ]]; do
+                if [[ "$1" == "-o" ]]; then out="$2"; shift 2; continue; fi
+                shift
+              done
+              printf 'tampered-wheel-payload' > "$out"
+            }}
+            ensure_exl3_runtime
+            """
+        )
+        res_tamper = subprocess.run(
+            ["/bin/bash", "-c", script],
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        self.assertNotEqual(res_tamper.returncode, 0)
+        self.assertIn("failed SHA-256 verification", res_tamper.stderr)
+        self.assertIn("SHA-256 mismatch", res_tamper.stderr)
+        self.assertFalse((wheels_dir / whl).exists())
+        self.assertFalse((wheels_dir / f"{whl}.tmp").exists())
+
+    def test_serve_mode_fails_closed_without_api_key(self) -> None:
+        # Running serve mode with no TENSORFOLD_API_KEY must fail fast before downloading/installing anything.
+        res = self.run_serve(
+            "serve",
+            extra_env={
+                "MODEL_PROFILE": "cyber-frost-35b-exl3",
+                "FREE_MIB_OVERRIDE": "39500",
+            },
+        )
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn("TENSORFOLD_API_KEY must be non-empty", res.stderr)
+
 
 class OperateTests(unittest.TestCase):
     def setUp(self) -> None:
@@ -869,15 +944,39 @@ class OperateTests(unittest.TestCase):
             },
         )
         self.assertEqual(res.returncode, 0, msg=f"STDOUT:\n{res.stdout}\nSTDERR:\n{res.stderr}")
-        self.assertIn("MODEL_PROFILE=cyber-frost-35b-exl3", captured_env.read_text(encoding="utf-8"))
+        api_key_file = self.home / ".config" / "colab-cyber" / "api_key"
+        self.assertTrue(api_key_file.is_file())
+        self.assertEqual(stat.S_IMODE(api_key_file.stat().st_mode), 0o600)
+        generated_key = api_key_file.read_text(encoding="utf-8").strip()
+        self.assertGreaterEqual(len(generated_key), 32)
+        env_text = captured_env.read_text(encoding="utf-8")
+        self.assertIn("MODEL_PROFILE=cyber-frost-35b-exl3", env_text)
+        self.assertIn(f"TENSORFOLD_API_KEY={generated_key}", env_text)
         self.assertIn("Ensuring tmux session 'colab-cyber' is running on VM", res.stdout)
         self.assertIn("Opening multiplexed SSH tunnel", res.stdout)
         self.assertIn("READY: http://127.0.0.1:8000/v1", res.stdout)
         ssh_log = ssh_cmds.read_text(encoding="utf-8")
         self.assertIn('mv -f "$tmp" /content/colab-cyber/serve.sh', ssh_log)
         self.assertIn('mv -f "$tmp" /content/colab-cyber/exl3_gateway.py', ssh_log)
+        self.assertNotIn("/content/drive/MyDrive/colab-cyber/", ssh_log)
+        self.assertIn("rm -f /run/colab-cyber.env", ssh_log)
+        self.assertIn("/run/colab-cyber/serve.log", ssh_log)
         self.assertIn("tmux new-session -d -s colab-cyber", ssh_log)
         self.assertTrue(tunnel_flag.is_file())
+
+        # Negative control: world-readable API key file must fail closed.
+        os.chmod(api_key_file, 0o644)
+        res_bad_mode = self.run_operate(
+            "up",
+            extra_env={
+                "PATH": f"{fake_bin}:{os.environ['PATH']}",
+                "COLAB_BIN_OVERRIDE": str(stub_colab),
+                "CYBER": "1",
+                "WAIT_TIMEOUT": "10",
+            },
+        )
+        self.assertNotEqual(res_bad_mode.returncode, 0)
+        self.assertIn("mode 0600", res_bad_mode.stderr)
 
 
 class Exl3GatewayTests(unittest.TestCase):
@@ -910,6 +1009,43 @@ class Exl3GatewayTests(unittest.TestCase):
             exl3_gateway.is_authorized(
                 "/v1/messages",
                 {"X-API-Key": key},
+                key,
+            )
+        )
+        # Empty expected_key must fail closed unless allow_empty_key=True.
+        self.assertFalse(
+            exl3_gateway.is_authorized(
+                "/v1/messages",
+                {"X-API-Key": "anything"},
+                "",
+            )
+        )
+        self.assertTrue(
+            exl3_gateway.is_authorized(
+                "/v1/messages",
+                {},
+                "",
+                allow_empty_key=True,
+            )
+        )
+        # Browser cross-origin requests must be rejected even with a valid key or on /health.
+        self.assertTrue(exl3_gateway.has_disallowed_browser_origin({"Origin": "https://evil.example"}))
+        self.assertTrue(exl3_gateway.has_disallowed_browser_origin({"Origin": "http://localhost:3000"}))
+        self.assertTrue(exl3_gateway.has_disallowed_browser_origin({"Origin": "null"}))
+        self.assertTrue(exl3_gateway.has_disallowed_browser_origin({"Sec-Fetch-Site": "cross-site"}))
+        self.assertFalse(exl3_gateway.has_disallowed_browser_origin({}))
+        self.assertFalse(exl3_gateway.has_disallowed_browser_origin({"Origin": "vscode-webview://1234"}))
+        self.assertFalse(
+            exl3_gateway.is_authorized(
+                "/v1/messages",
+                {"X-API-Key": key, "Origin": "https://evil.example"},
+                key,
+            )
+        )
+        self.assertFalse(
+            exl3_gateway.is_authorized(
+                "/health",
+                {"Origin": "https://evil.example"},
                 key,
             )
         )
@@ -1211,14 +1347,39 @@ class ColabcccAndRunShTests(unittest.TestCase):
         )
         self.assertEqual(res_ok.returncode, 0, msg=f"STDOUT:\n{res_ok.stdout}\nSTDERR:\n{res_ok.stderr}")
         rec = json.loads(claude_log.read_text(encoding="utf-8"))
+        api_key_file = self.home / ".config" / "colab-cyber" / "api_key"
+        self.assertTrue(api_key_file.is_file())
+        self.assertEqual(stat.S_IMODE(api_key_file.stat().st_mode), 0o600)
+        self.assertEqual(rec["env"]["ANTHROPIC_AUTH_TOKEN"], api_key_file.read_text(encoding="utf-8").strip())
         self.assertEqual(rec["env"]["ANTHROPIC_BASE_URL"], "http://127.0.0.1:18080")
         self.assertEqual(rec["env"]["ANTHROPIC_MODEL"], "Cyber-Frost-35B-EXL3")
         self.assertEqual(rec["env"]["CLAUDE_CODE_MAX_CONTEXT_TOKENS"], "262144")
         self.assertEqual(rec["env"]["CLAUDE_CODE_AUTO_COMPACT_WINDOW"], "209715")
         self.assertEqual(rec["env"]["CLAUDE_CODE_EFFORT_LEVEL"], "high")
         self.assertNotIn("ANTHROPIC_API_KEY", rec["env"])
-        self.assertIn("--dangerously-skip-permissions", rec["argv"])
+        self.assertNotIn("--dangerously-skip-permissions", rec["argv"])
+        self.assertIn("--permission-mode", rec["argv"])
+        self.assertEqual(rec["argv"][rec["argv"].index("--permission-mode") + 1], "acceptEdits")
+        self.assertIn("--allow-dangerously-skip-permissions", rec["argv"])
         self.assertEqual(rec["argv"][-2:], ["-p", "hello"])
+
+        # 2b. Explicit --yolo enables --dangerously-skip-permissions and strips --yolo before invoking claude.
+        res_yolo = subprocess.run(
+            ["/bin/bash", str(COLABCCC_BIN), "--yolo", "-p", "yolo-check"],
+            env={
+                "PATH": f"{self.fake_bin}:{os.environ['PATH']}",
+                "HOME": str(self.home),
+                "CLAUDE_BIN_OVERRIDE": str(stub_claude),
+            },
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        self.assertEqual(res_yolo.returncode, 0, msg=f"STDOUT:\n{res_yolo.stdout}\nSTDERR:\n{res_yolo.stderr}")
+        rec_yolo = json.loads(claude_log.read_text(encoding="utf-8"))
+        self.assertIn("--dangerously-skip-permissions", rec_yolo["argv"])
+        self.assertNotIn("--yolo", rec_yolo["argv"])
+        self.assertEqual(rec_yolo["argv"][-2:], ["-p", "yolo-check"])
 
         # 3. 64K T4 context omits/unsets CLAUDE_CODE_AUTO_COMPACT_WINDOW (<100k floor) to avoid startup warning.
         self._write_exec(
@@ -1370,17 +1531,17 @@ class ColabcccAndRunShTests(unittest.TestCase):
         self.assertTrue((self.home / ".ssh" / "id_ed25519_colab").is_file())
         self.assertIn("Server + SSH tunnel ready", res_up_only.stdout)
 
-        # 3. Full one-shot with --rm launches claude and calls `colab stop -s llm` on exit.
+        # 3. Full one-shot with --rm --yolo shares the auto-generated 0600 key, passes bypass flag, and stops session.
         colab_calls.unlink()
         stub_claude = self._write_exec(
             self.fake_bin / "claude",
             "#!/usr/bin/env python3\n"
             "import json, os, sys\n"
             f"with open({str(claude_log)!r}, 'w', encoding='utf-8') as f:\n"
-            "    json.dump({'argv': sys.argv[1:], 'model': os.environ.get('ANTHROPIC_MODEL')}, f)\n",
+            "    json.dump({'argv': sys.argv[1:], 'model': os.environ.get('ANTHROPIC_MODEL'), 'token': os.environ.get('ANTHROPIC_AUTH_TOKEN')}, f)\n",
         )
         res_rm = subprocess.run(
-            ["/bin/bash", str(RUN_SH), "--rm", "--", "-p", "compute"],
+            ["/bin/bash", str(RUN_SH), "--rm", "--yolo", "--", "-p", "compute"],
             env={
                 "PATH": f"{self.fake_bin}:/usr/bin:/bin",
                 "HOME": str(self.home),
@@ -1394,7 +1555,10 @@ class ColabcccAndRunShTests(unittest.TestCase):
         )
         self.assertEqual(res_rm.returncode, 0, msg=f"STDOUT:\n{res_rm.stdout}\nSTDERR:\n{res_rm.stderr}")
         rec = json.loads(claude_log.read_text(encoding="utf-8"))
+        expected_key = (self.home / ".config" / "colab-cyber" / "api_key").read_text(encoding="utf-8").strip()
         self.assertEqual(rec["model"], "Cyber-Frost-35B-EXL3")
+        self.assertEqual(rec["token"], expected_key)
+        self.assertIn("--dangerously-skip-permissions", rec["argv"])
         self.assertEqual(rec["argv"][-2:], ["-p", "compute"])
         self.assertIn("stop -s llm", colab_calls.read_text(encoding="utf-8"))
 

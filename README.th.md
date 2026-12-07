@@ -18,7 +18,7 @@
 
 ---
 
-`sth-colab-cyber` เปลี่ยนบัญชี Google Colab ที่มี Paid Compute Units (แถมมากับแพ็ก **Google AI Plus / Pro / Ultra** หรือ Colab Pay-As-You-Go) ให้กลายเป็น Private Inference Server ที่รองรับทั้ง **Anthropic `/v1/messages` + OpenAI `/v1`** สำหรับรันโมเดล **`Cyber-Frost-35B` (`Qwen4-35B-A3B` ตัวปลดล็อกสาย Cybersecurity)**, **`Qwen4-35B-A3B` รุ่นมาตรฐาน**, หรือ **`Qwen3.8-Flash-Next`** แล้วต่อเข้า **Claude Code (`./colabccc`)** ผ่าน **Official SSH over WebSocket** ของ Google ในคำสั่งเดียว
+`sth-colab-cyber` เปลี่ยนบัญชี Google Colab ที่มี Paid Compute Units (แถมมากับแพ็ก **Google AI Plus / Pro / Ultra** หรือ Colab Pay-As-You-Go) ให้กลายเป็น **Loopback-Tunneled Inference Server พร้อมระบบยืนยันตัวตน** ที่รองรับทั้ง **Anthropic `/v1/messages` + OpenAI `/v1`** สำหรับรันโมเดล **`Cyber-Frost-35B` (`Qwen4-35B-A3B` ตัวปลดล็อกสาย Cybersecurity)**, **`Qwen4-35B-A3B` รุ่นมาตรฐาน**, หรือ **`Qwen3.8-Flash-Next`** แล้วต่อเข้า **Claude Code (`./colabccc`)** ผ่าน **Official SSH over WebSocket** ของ Google ในคำสั่งเดียว
 
 <p align="center">
   <img src="assets/demo-colab-claude-code.jpg" alt="ตัวอย่างรันจริงบน Google Colab NVIDIA A100 40GB เชื่อมต่อ Claude Code" width="760" />
@@ -32,7 +32,7 @@
 - **Fast 31-Second GPU Waterfall (`H100 -> G4 -> A100 80G/40G -> L4`):** แก้ปัญหา `google-colab-cli` ค้าง retry ที่การ์ดใบเดิม ~201 วินาที (`COLAB_CLI_ASSIGN_RETRIES=0`), ไม่ส่ง `--high-mem` บนการ์ด single-shape ที่โดน Colab ดีด `HTTP 400`, และเก็บตก (adopt) เครื่องค้าง `[?]` อัตโนมัติ
 - **2 Serving Engines แบบ Native 100% (ไม่ต้องใช้ Docker):** รัน **TensorFold Zig** (`FP8` + `DFlash2` / `NVFP4`, Paged KV `512K–1M`) บน `H100`/`G4` และรัน **ExLlamaV3 `v1.7.0`** ผ่าน prebuilt wheel (~15 วินาที ไม่ต้องคอมไพล์ CUDA, `4.00/3.50/2.00 bpw` + MTP + 4-bit KV) บน `A100`/`L4`/`T4`
 - **สตรีมตาราง PLE สดจาก NVMe (`0 B` VRAM) + แคชบน Drive ข้ามรอบ 24 ชม.:** อ่านตาราง Per-Layer Embedding (`20.5–38.8 GiB`) ของ Qwen4 สดจาก Local NVMe ด้วย `pread()` ทำให้รัน `Cyber-Frost-35B` + Context `256K` บน A100 40 GB โดยกิน VRAM เพียง `~22.7 GiB` พร้อมเก็บไบนารี/wheel/cache ไว้บน Google Drive กันหายเวลา Colab รีเซ็ตทุก 24 ชั่วโมง
-- **รองรับ Claude Code (`v2.1+`) และ OpenAI API สมบูรณ์:** ยืนยันสิทธิ์ด้วย `TENSORFOLD_API_KEY` แบบ constant-time (`Authorization: Bearer` และ `x-api-key`) รองรับ Anthropic SSE เต็มรูปแบบ (`thinking`, `signature_delta`, `output_config.effort`, mid-turn `system`/`developer`, `tool_use`/`tool_reference` และ Vision)
+- **รองรับ Claude Code (`v2.1+`) และ OpenAI API พร้อม Security แบบ Fail-Closed:** สุ่มคีย์ 256-bit ประจำผู้ใช้ให้อัตโนมัติที่ `~/.config/colab-cyber/api_key` (mode `0600`), ตรวจ auth แบบ fail-closed constant-time (`Authorization: Bearer` และ `x-api-key`) + บล็อก cross-origin browser request, ตรวจ SHA-256 ครบทั้งไบนารี TensorFold และล้อ `ExLlamaV3 v1.7.0` ทั้ง 33 ไฟล์, ล้าง `HF_TOKEN` ก่อน `exec` เซิร์ฟเวอร์, และเปิด Claude Code ในโหมดปลอดภัย `acceptEdits` (แก้ไฟล์ลื่นแต่ถามก่อนรัน shell — กด `Shift+Tab` ใน UI หรือส่ง `--yolo` เพื่อเปิด bypass ได้ทันที) รองรับ Anthropic SSE เต็มรูปแบบ (`thinking`, `signature_delta`, `output_config.effort`, mid-turn `system`/`developer`, `tool_use`/`tool_reference` และ Vision)
 - **ระบบกันเครดิตไหลทิ้ง (Zero-Leak Guardrails):** โหมด `--rm` ปิด Colab VM อัตโนมัติทันทีที่ออกจาก Claude Code, แจ้งเตือนเครื่องค้าง `[?]` ตอนสั่ง `./run.sh down`, พร้อม Claude Code `Stop` hook และรองรับ Headless ADC แยกบัญชี
 
 ---
@@ -96,6 +96,9 @@ ABLIT=0 ./run.sh --profile qwen38-flash-next                # รุ่น stock
 ---
 
 ## 2. สถาปัตยกรรมและลำดับการทำงาน
+
+> [!CAUTION]
+> **ขอบเขตความลับของข้อมูล (Data Classification & Trust Boundary):** คำว่า "Loopback-Tunneled" หมายถึง **ไม่มี Public Endpoint ออกอินเทอร์เน็ต** — ทราฟฟิกวิ่งผ่าน `127.0.0.1` บน Official SSH-over-WebSocket, log เก็บใน RAM `tmpfs` (`0600`) และ prompt/ไฟล์ที่ Claude อ่าน **ไม่เคยถูกเขียนลง Google Drive** อย่างไรก็ตาม การประมวลผลยังเกิดขึ้นใน RAM/VRAM บน **Google Colab VM ของ Google** (ไม่ใช่ Zero-Knowledge ต่อ Google) **ห้ามส่งซอร์สโค้ดลูกค้า, รายงาน/หลักฐาน Pentest ที่ติด NDA, ข้อมูลส่วนบุคคลลูกค้า หรือ Production Credentials เข้าโมเดลบน Colab** — เหมาะสำหรับงานวิจัย Open-Source, CTF, Lab, และโค้ดที่ไม่ใช่ข้อมูลความลับลูกค้า (หากเป็นงานลูกค้า ให้รันบน Local / On-Prem GPU แทน)
 
 ### 2.1 ภาพรวม Trust Boundaries และเส้นทางข้อมูล (`Claude Code <-> MBP <-> Colab Project VM <-> Google Cloud`)
 
@@ -195,7 +198,7 @@ Google Colab VM รันอยู่ใน unprivileged container ที่ **�
 | Serving Framework | การ์ดที่ใช้ | วิธีติดตั้ง & เวลาเปิดรอบถัดไป | API & ความสามารถหลัก |
 | --- | --- | --- | --- |
 | **1. `TensorFold Zig` (`tensorfold-native`)** | `H100` (`sm_90`, 80 GB)<br/>`G4` (`sm_120`, 96 GB) | คอมไพล์ Native ด้วย Zig `0.17.0` + CUDA SASS (`-Dsm=90`/`120`, `-Dcpu=x86_64_v3`) ครั้งแรก แล้วบีบอัดเก็บใน Google Drive (`~2 วินาที` restore ในวันถัดไป) | เสิร์ฟทั้ง **OpenAI API** และ **Anthropic `/v1/messages` แบบ Native**, `xgrammar v0.2.8` JSON/Tool grammar, Virtual-Paged FP8 KV Cache (`PARALLEL=8` บน H100 / `12` บน G4, Context `512K–1M`), Host RAM Prompt Cache (`16 GiB`), Speculative Decoding (`DFlash2`), Vision (และวิดีโอ `libtfvideo` บน `qwen38`), สตรีมตาราง PLE/N-gram จาก NVMe ด้วย `pread()` |
-| **2. `ExLlamaV3 v1.7.0` + [`exl3_gateway.py`](exl3_gateway.py)** | `A100` (`sm_80`, 40/80 GB)<br/>`L4` (`sm_89`, 24 GB)<br/>`T4` (`sm_75`, 16 GB) | ติดตั้งผ่าน **Prebuilt Linux `x86_64` Wheel** (~15 วินาที, **ไม่ต้องคอมไพล์ CUDA/Zig**) และแคชไฟล์ `.whl` (~15 MB) ไว้ใน Google Drive | รัน `Qwen4MoeModel` + Vision (`Qwen4MoeVLModel`) + **Built-in MTP Speculative Drafting (`Qwen4ExpMTPModel`)** + 4-bit Integer KV Cache (`-cq 4`) + สตรีม `PLELayer` (~38.8 GiB) สดจาก NVMe; ตัว [`exl3_gateway.py`](exl3_gateway.py) ทำหน้าที่ backport แพตช์ Qwen4 (`GatedResidual` + MTP RMS norm) ลงบน wheel `v1.7.0`, ตรวจ `TENSORFOLD_API_KEY` แบบ constant-time, และแปลง **Anthropic `/v1/messages` + SSE** (`thinking`, `signature_delta`, `output_config.effort`, mid-turn `system` reminder, `tool_use`/`tool_result`) ให้ **Claude Code** ทำงานเหมือน `tensorfold-native` ทุกประการ |
+| **2. `ExLlamaV3 v1.7.0` + [`exl3_gateway.py`](exl3_gateway.py)** | `A100` (`sm_80`, 40/80 GB)<br/>`L4` (`sm_89`, 24 GB)<br/>`T4` (`sm_75`, 16 GB) | ติดตั้งผ่าน **Prebuilt Linux `x86_64` Wheel** (~15 วินาที, **ไม่ต้องคอมไพล์ CUDA/Zig**, **ตรวจ SHA-256 ครบทุกไฟล์**) และแคชไฟล์ `.whl` (~180 MiB) ไว้ใน Google Drive | รัน `Qwen4MoeModel` + Vision (`Qwen4MoeVLModel`) + **Built-in MTP Speculative Drafting (`Qwen4ExpMTPModel`)** + 4-bit Integer KV Cache (`-cq 4`) + สตรีม `PLELayer` (~38.8 GiB) สดจาก NVMe; ตัว [`exl3_gateway.py`](exl3_gateway.py) ทำหน้าที่ backport แพตช์ Qwen4 (`GatedResidual` + MTP RMS norm) ลงบน wheel `v1.7.0`, ตรวจ `TENSORFOLD_API_KEY` แบบ fail-closed constant-time + บล็อก browser `Origin:` CSRF, และแปลง **Anthropic `/v1/messages` + SSE** (`thinking`, `signature_delta`, `output_config.effort`, mid-turn `system` reminder, `tool_use`/`tool_result`) ให้ **Claude Code** ทำงานเหมือน `tensorfold-native` ทุกประการ |
 
 ### 3.2 รูปแบบ Quantization & KV Cache ทั้ง 5 ระดับ
 
@@ -308,7 +311,7 @@ sth-colab-cyber/
 ├── exl3_gateway.py      # เกตเวย์ OpenAI + Anthropic /v1/messages พร้อม Auth และแพตช์ Qwen4 สำหรับ ExLlamaV3
 ├── colabccc             # ตัวเปิด Claude Code แบบรันตรง (รองรับ macOS Bash 3.2 และ Linux)
 ├── colabccc.zsh         # Wrapper สำหรับ source ใน ~/.zshrc หรือ ~/.bashrc (คง $PWD ของผู้ใช้ไว้)
-├── test_colab_cyber.py                 # ชุดทดสอบ Offline 31 เทสต์ (ไม่แตะ Colab / ไม่เสียเครดิต)
+├── test_colab_cyber.py                 # ชุดทดสอบ Offline 33 เทสต์ (ไม่แตะ Colab / ไม่เสียเครดิต)
 ├── assets/demo-colab-claude-code.jpg   # ภาพตัวอย่างรันจริงบน A100 + Claude Code
 ├── README.md                           # คู่มือภาษาอังกฤษ (English)
 ├── README.th.md                        # คู่มือภาษาไทย
@@ -321,7 +324,7 @@ sth-colab-cyber/
 ./run.sh --up-only
 
 export OPENAI_BASE_URL="http://127.0.0.1:8000/v1"
-export OPENAI_API_KEY="colab-local-dev"   # เปลี่ยนได้ด้วย TENSORFOLD_API_KEY=...
+export OPENAI_API_KEY="$(cat ~/.config/colab-cyber/api_key)"   # คีย์ 0600 ที่สุ่มให้อัตโนมัติ (หรือกำหนด TENSORFOLD_API_KEY เอง)
 
 curl -sS http://127.0.0.1:8000/v1/models -H "Authorization: Bearer $OPENAI_API_KEY"
 ```
@@ -354,10 +357,11 @@ ssh colab-cyber                   # เกาะ ControlMaster เดิมไ�
 | `COLAB_GPU` | `auto` | เลือกรุ่นการ์ดจอ (`auto`, `T4`, `L4`, `G4`, `A100`, `H100`) |
 | `COLAB_WAIT_MINUTES` | `20` (`run.sh`) / `0` (`operate.sh`) | ระยะเวลา retry (นาที) เมื่อ pool คืน `HTTP 503` |
 | `COLAB_PORT` | `8000` | พอร์ต SSH Tunnel ฝั่ง Local และ Loopback ฝั่ง VM |
-| `TENSORFOLD_API_KEY` | `colab-local-dev` | คีย์สำหรับยืนยันตัวตน `/v1/*` แบบ constant-time |
+| `TENSORFOLD_API_KEY` | `auto` (`~/.config/colab-cyber/api_key`) | คีย์ 256-bit ประจำผู้ใช้สำหรับยืนยันตัวตน `/v1/*` แบบ fail-closed constant-time |
 | `CACHE_WEIGHTS_ON_DRIVE` | `0` | ตั้ง `1` (หรือ `--cache-weights`) เพื่อสำรองไฟล์ Weight ลง Google Drive |
 | `COLABCCC_EFFORT` | `high` | ระดับการคิดของ Claude Code (`low`, `medium`, `high`, `max`) |
-| `COLABCCC_SKIP_PERMISSIONS` | `1` | ตั้ง `0` หากต้องการให้ Claude Code ถามยืนยันก่อนรันเครื่องมือ |
+| `COLABCCC_PERMISSION_MODE` | `acceptEdits` | โหมดสิทธิ์เริ่มต้นแบบปลอดภัย (แก้ไฟล์อัตโนมัติ ถามก่อนรัน shell; กด `Shift+Tab` ใน UI เพื่อสลับโหมด bypass ได้) |
+| `COLABCCC_SKIP_PERMISSIONS` | `0` | ตั้ง `1` (หรือส่ง `--yolo`) เพื่อเปิด `--dangerously-skip-permissions` เต็มรูปแบบ |
 
 ### ตั้งค่า Headless ADC แยกจากบัญชีงาน (`gcloud`)
 

@@ -367,7 +367,7 @@ HOST="${HOST:-127.0.0.1}"
 PORT="${PORT:-8000}"
 ZIG_CPU="${ZIG_CPU:-x86_64_v3}"
 CACHE_WEIGHTS_ON_DRIVE="${CACHE_WEIGHTS_ON_DRIVE:-0}"
-TENSORFOLD_API_KEY="${TENSORFOLD_API_KEY:-${VLLM_API_KEY:-colab-local-dev}}"
+TENSORFOLD_API_KEY="${TENSORFOLD_API_KEY:-${VLLM_API_KEY:-}}"
 QWEN4_MODEL_REVISION="${QWEN4_MODEL_REVISION:-4d35041fcd017a5608bd83bb65388757919d029c}"
 
 if [[ "$RECIPE_FAMILY" == "qwen38" ]]; then
@@ -849,6 +849,10 @@ if [[ "$MODE" == dry-run ]]; then
   printf '%q ' "${cmd[@]}"
   printf '\n'
   exit 0
+fi
+
+if [[ "$MODE" == serve && -z "${TENSORFOLD_API_KEY:-}" && "${ALLOW_UNAUTHENTICATED:-0}" != "1" ]]; then
+  die "TENSORFOLD_API_KEY must be non-empty when starting server (or set ALLOW_UNAUTHENTICATED=1)"
 fi
 
 compute_engine_key() {
@@ -1494,6 +1498,47 @@ ensure_exl3_kit() {
   fi
 }
 
+# Pinned SHA-256 checksums for all official turboderp-org/exllamav3 v1.7.0
+# Linux x86_64 release wheels (prevents mutable GitHub Release asset swaps).
+lookup_exl3_wheel_sha256() {
+  case "$1" in
+    exllamav3-1.7.0+cu128.torch2.8.0-cp310-cp310-linux_x86_64.whl)  echo "a3a297cee3d575c36ff721ce3e44e0f55453d708b5664e6b1f47efae054093a5" ;;
+    exllamav3-1.7.0+cu128.torch2.8.0-cp311-cp311-linux_x86_64.whl)  echo "0e6bb8d0c7c1198780084a6c4418d686d264afd41c886593ca04eee03be62831" ;;
+    exllamav3-1.7.0+cu128.torch2.8.0-cp312-cp312-linux_x86_64.whl)  echo "44b72dc1711b4dc6ac3fe6359bfd68fb28f9a562fb0661475a50f13c826f0362" ;;
+    exllamav3-1.7.0+cu128.torch2.8.0-cp313-cp313-linux_x86_64.whl)  echo "d53684a0c27c188435f0ad2b6461f51595350f6c994fcbc13be30ca6e2c10e01" ;;
+    exllamav3-1.7.0+cu128.torch2.9.0-cp310-cp310-linux_x86_64.whl)  echo "03200675171e8108dfd8300a924c713d84c0193d5f97460a0b3ab4fa12c1bfaf" ;;
+    exllamav3-1.7.0+cu128.torch2.9.0-cp311-cp311-linux_x86_64.whl)  echo "50524c06be694714a6b0a8f74256d099a9e4d702bbb9ac302a8483a78e7ef819" ;;
+    exllamav3-1.7.0+cu128.torch2.9.0-cp312-cp312-linux_x86_64.whl)  echo "bcc4b7d3b80bd0d55ebc2fc817832f4062473622465d59da38e387fb35663ac7" ;;
+    exllamav3-1.7.0+cu128.torch2.9.0-cp313-cp313-linux_x86_64.whl)  echo "ced93074787ccdf35994f58fe2df8d29c1b11b24a58fcf4e43db8660b3bf3fda" ;;
+    exllamav3-1.7.0+cu128.torch2.9.0-cp314-cp314-linux_x86_64.whl)  echo "1241832670beb272659e25e6d1ace0eb1b5a7496e7501b960aeff9a12c37853d" ;;
+    exllamav3-1.7.0+cu128.torch2.10.0-cp310-cp310-linux_x86_64.whl) echo "7cce1a334c0a389bdc64c64a8673042a3eaf756ecd21308798a32c8c2e2511e0" ;;
+    exllamav3-1.7.0+cu128.torch2.10.0-cp311-cp311-linux_x86_64.whl) echo "dd6665ea646bcd4d58b546bfe8e6e185e861146a0e3d8eb8eb463f62a3410714" ;;
+    exllamav3-1.7.0+cu128.torch2.10.0-cp312-cp312-linux_x86_64.whl) echo "f3cc1ccce0e6a1e38fe1aab64af4bc1e09d7e6f4cdceb9b2e580e985e5c80692" ;;
+    exllamav3-1.7.0+cu128.torch2.10.0-cp313-cp313-linux_x86_64.whl) echo "eab59d286d3053547197a338423cf6c64afb39cf30b5c955952395e731a15d50" ;;
+    exllamav3-1.7.0+cu128.torch2.10.0-cp314-cp314-linux_x86_64.whl) echo "63bd46bea9737ee4248d1fc12fc0013a1102b1a2e55ef720154a1004f794b16f" ;;
+    exllamav3-1.7.0+cu128.torch2.11.0-cp312-cp312-linux_x86_64.whl) echo "b95fa765f09a255109938a48e2d0eee5ef17c0a2067561720fe63177d8a04e15" ;;
+    exllamav3-1.7.0+cu128.torch2.11.0-cp313-cp313-linux_x86_64.whl) echo "f9c57c5449f1b042e11271d19237dd157649640b713d05d80fac0383a4285329" ;;
+    exllamav3-1.7.0+cu128.torch2.11.0-cp314-cp314-linux_x86_64.whl) echo "e8368ae2f49373680f63f835a1090801b347ed68aa7957902dc916f5e628e585" ;;
+    exllamav3-1.7.0+cu132.torch2.11.0-cp312-cp312-linux_x86_64.whl) echo "a32e56b7562f7372643ab6afe4ada755f44b861dd5ef540f690881c0ea919f38" ;;
+    exllamav3-1.7.0+cu132.torch2.11.0-cp313-cp313-linux_x86_64.whl) echo "43ca6b0b1c0d9e24bdd84b3d4328dad302f42e86d9eab43fdce4842cf7562feb" ;;
+    exllamav3-1.7.0+cu132.torch2.11.0-cp314-cp314-linux_x86_64.whl) echo "4cd0cbfd35b50ba2df39f7f14c0cb65e4c53c5fa8548886a6933f0fcf06a659f" ;;
+    exllamav3-1.7.0+cu132.torch2.12.0-cp310-cp310-linux_x86_64.whl) echo "40655f1fcba178ea445658d175d31b050fcb5bb5e645bd03406d31ea68ed5afb" ;;
+    exllamav3-1.7.0+cu132.torch2.12.0-cp311-cp311-linux_x86_64.whl) echo "4d863c4abf58b1403650421667efe058c497047a6826c864ebb6da1015ad7f11" ;;
+    exllamav3-1.7.0+cu132.torch2.12.0-cp312-cp312-linux_x86_64.whl) echo "4ff039e6f66191bd4035b9afe932d4ff1d9f35f93521d07c8407849cb19c56b9" ;;
+    exllamav3-1.7.0+cu132.torch2.12.0-cp313-cp313-linux_x86_64.whl) echo "f2db297c4cd209d95469bb9377d97f5ae5d29c0ed3013921518047d36de4e9ae" ;;
+    exllamav3-1.7.0+cu132.torch2.12.0-cp314-cp314-linux_x86_64.whl) echo "0ec6ab94654da93687063eb6255a485688d1773d1d9713ab094f82d9b280e1d0" ;;
+    exllamav3-1.7.0+cu132.torch2.13.0-cp310-cp310-linux_x86_64.whl) echo "4dc86af475dd6d5f71eba0ac72960af6f44ac5717ec893a64e1cd4c97438992a" ;;
+    exllamav3-1.7.0+cu132.torch2.13.0-cp311-cp311-linux_x86_64.whl) echo "40a6170faca581892fb268d4a50e220b3db72cee4911fba9e3c11b1830b9c43c" ;;
+    exllamav3-1.7.0+cu132.torch2.13.0-cp312-cp312-linux_x86_64.whl) echo "50d3f72f9e30282dfa3f58173b482b57a4233d4d7ea1fcfff88c666e7554fb63" ;;
+    exllamav3-1.7.0+cu132.torch2.13.0-cp313-cp313-linux_x86_64.whl) echo "d1a190e414542e27c043b0d1a0151006e093c2a43c86615c01a05da0cc9e65a8" ;;
+    exllamav3-1.7.0+cu132.torch2.13.0-cp314-cp314-linux_x86_64.whl) echo "4c5d2cba30ea515f81d99728d3037cd84f4c8da4fc84294d565ae09951a042e3" ;;
+    exllamav3-1.7.0+rocm10.0.torch2.13.0-cp312-cp312-linux_x86_64.whl) echo "344348d18252ef881b37024e994b361102c79b29596815910430c110c3deb48b" ;;
+    exllamav3-1.7.0+rocm10.0.torch2.13.0-cp313-cp313-linux_x86_64.whl) echo "4b9e40acd95206641dcc77ca8b5466704759134094aed9579d74f632818b2e7c" ;;
+    exllamav3-1.7.0+rocm10.0.torch2.13.0-cp314-cp314-linux_x86_64.whl) echo "270b1bd853a66720c344d1f257e3c0a2d9e55a1f47bb399a828d8b5ff6d73b4b" ;;
+    *) return 1 ;;
+  esac
+}
+
 match_exl3_wheel_for_python() {
   local py_bin=$1
   "$py_bin" - "$EXLLAMAV3_VERSION" <<'PY'
@@ -1569,12 +1614,45 @@ ensure_exl3_runtime() {
 
   local whl_path="$wheel_dir/$whl_name"
   local whl_url="https://github.com/turboderp-org/exllamav3/releases/download/v${EXLLAMAV3_VERSION}/${whl_name}"
+  local expected_whl_sha="${EXLLAMAV3_WHEEL_SHA256:-}"
+  if [[ -z "$expected_whl_sha" ]]; then
+    expected_whl_sha=$(lookup_exl3_wheel_sha256 "$whl_name" || true)
+  fi
+  if [[ -z "$expected_whl_sha" ]]; then
+    if [[ "${ALLOW_UNPINNED_EXL3_WHEEL:-0}" == "1" ]]; then
+      warn "No pinned SHA-256 for $whl_name; continuing because ALLOW_UNPINNED_EXL3_WHEEL=1"
+    else
+      die "No pinned SHA-256 checksum for ExLlamaV3 wheel '$whl_name' (set EXLLAMAV3_WHEEL_SHA256=<sha256> or ALLOW_UNPINNED_EXL3_WHEEL=1)"
+    fi
+  fi
+
+  if [[ -s "$whl_path" ]]; then
+    if [[ -n "$expected_whl_sha" ]]; then
+      local cached_sha
+      cached_sha=$(sha256_tool "$whl_path" | awk '{print $1}')
+      if [[ "$cached_sha" == "$expected_whl_sha" ]]; then
+        log "Reusing SHA-256 verified cached ExLlamaV3 wheel $whl_path"
+      else
+        warn "Cached ExLlamaV3 wheel $whl_path failed SHA-256 verification (got $cached_sha); re-downloading fresh copy"
+        rm -f "$whl_path"
+      fi
+    else
+      log "Reusing cached ExLlamaV3 wheel $whl_path"
+    fi
+  fi
+
   if [[ ! -s "$whl_path" ]]; then
     log "Downloading prebuilt ExLlamaV3 wheel $whl_name"
     curl -fsSL --retry 3 -o "${whl_path}.tmp" "$whl_url"
-    mv "${whl_path}.tmp" "$whl_path"
-  else
-    log "Reusing cached ExLlamaV3 wheel $whl_path"
+    if [[ -n "$expected_whl_sha" ]]; then
+      local dl_sha
+      dl_sha=$(sha256_tool "${whl_path}.tmp" | awk '{print $1}')
+      if [[ "$dl_sha" != "$expected_whl_sha" ]]; then
+        rm -f "${whl_path}.tmp"
+        die "SHA-256 mismatch for $whl_name (expected $expected_whl_sha, got $dl_sha)"
+      fi
+    fi
+    mv -f "${whl_path}.tmp" "$whl_path"
   fi
 
   log "Installing ExLlamaV3 v$EXLLAMAV3_VERSION + gateway dependencies into $EXL3_PYTHON"
@@ -1669,6 +1747,7 @@ mkdir -p "$CUDA_CACHE_PATH"
 
 export HF_HOME="$HF_CACHE"
 export HF_HUB_OFFLINE=1
+unset HF_TOKEN HUGGING_FACE_HUB_TOKEN HF_HUB_TOKEN
 export TENSORFOLD_API_KEY
 
 if ss -ltn "sport = :$PORT" 2>/dev/null | grep -q LISTEN; then

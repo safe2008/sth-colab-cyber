@@ -18,7 +18,7 @@
 
 ---
 
-`sth-colab-cyber` turns any Google Colab account with paid Compute Units (included with **Google AI Plus / Pro / Ultra** or Pay-As-You-Go) into a private, authenticated **Anthropic `/v1/messages` + OpenAI `/v1`** inference backend running **`Cyber-Frost-35B` (`Qwen4-35B-A3B` cybersecurity fine-tune)**, stock **`Qwen4-35B-A3B`**, or **`Qwen3.8-Flash-Next`** — connected directly to **Claude Code (`./colabccc`)** over Google's **Official SSH over WebSocket** tunnel in a single command.
+`sth-colab-cyber` turns any Google Colab account with paid Compute Units (included with **Google AI Plus / Pro / Ultra** or Pay-As-You-Go) into a **loopback-tunneled, authenticated Anthropic `/v1/messages` + OpenAI `/v1`** inference backend running **`Cyber-Frost-35B` (`Qwen4-35B-A3B` cybersecurity fine-tune)**, stock **`Qwen4-35B-A3B`**, or **`Qwen3.8-Flash-Next`** — connected directly to **Claude Code (`./colabccc`)** over Google's **Official SSH over WebSocket** tunnel in a single command.
 
 <p align="center">
   <img src="assets/demo-colab-claude-code.jpg" alt="Google Colab NVIDIA A100 40GB serving Cyber-Frost-35B to Claude Code" width="760" />
@@ -32,7 +32,7 @@
 - **Fast 31-Second GPU Waterfall (`H100 -> G4 -> A100 80G/40G -> L4`):** Eliminates `google-colab-cli`'s ~201s single-GPU retry stall (`COLAB_CLI_ASSIGN_RETRIES=0`), avoids `HTTP 400` `--high-mem` rejections on single-shape cards, and auto-adopts delayed `[?]` orphan runtimes.
 - **Dual Native Serving Engines (No `dockerd` Required):** Runs **TensorFold Zig** (`FP8` + `DFlash2` / `NVFP4`, `512K–1M` paged KV) on Hopper/Blackwell (`H100` / `G4`) and **ExLlamaV3 `v1.7.0`** prebuilt wheels (~15s install, zero CUDA compile, `4.00/3.50/2.00 bpw` + MTP + 4-bit KV) on Ampere/Ada/Turing (`A100` / `L4` / `T4`).
 - **Live NVMe PLE Streaming (`0 B` VRAM) + 24h Drive Persistence:** Streams Qwen4's `20.5–38.8 GiB` Per-Layer Embedding (PLE) table directly from local NVMe via `pread()` — fitting `Cyber-Frost-35B` + `256K` context in `~22.7 GiB` VRAM on a 40 GB `A100` — while persisting compiled binaries, wheels, and optional weight mirrors on Google Drive across Colab's 24-hour VM resets.
-- **Full Claude Code (`v2.1+`) & OpenAI API Parity:** Constant-time `TENSORFOLD_API_KEY` authentication (`Authorization: Bearer` and `x-api-key`) with full Anthropic SSE (`thinking`, `signature_delta`, `output_config.effort`, mid-turn `system`/`developer` reminders, `tool_use`/`tool_reference`, and vision).
+- **Full Claude Code (`v2.1+`) & OpenAI API Parity with Fail-Closed Security:** Auto-generates a per-user 256-bit `TENSORFOLD_API_KEY` (`~/.config/colab-cyber/api_key`, mode `0600`), enforces fail-closed constant-time auth (`Authorization: Bearer` and `x-api-key`) + browser `Origin:` CSRF blocking, pins SHA-256 digests across all TensorFold artifacts and all 33 `ExLlamaV3 v1.7.0` wheels, scrubs `HF_TOKEN` before server `exec`, and launches Claude Code safely in `acceptEdits` mode (press `Shift+Tab` in UI or pass `--yolo` for full bypass) with full Anthropic SSE (`thinking`, `signature_delta`, `output_config.effort`, mid-turn `system`/`developer` reminders, `tool_use`/`tool_reference`, and vision).
 - **Zero-Leak Compute Unit Guardrails:** `--rm` auto-teardown on Claude Code exit, orphan `[?]` runtime warnings on `./run.sh down`, ready-to-use Claude Code `Stop` hook, and isolated headless ADC support.
 
 ---
@@ -96,6 +96,9 @@ ABLIT=0 ./run.sh --profile qwen38-flash-next                # Stock NVIDIA NVFP4
 ---
 
 ## 2. Architecture
+
+> [!CAUTION]
+> **Data Classification & Trust Boundary:** "Loopback-tunneled" means **zero public internet endpoints** — API traffic stays on `127.0.0.1` over Google's Official SSH-over-WebSocket bridge, runtime logs stay in `0600` RAM `tmpfs`, and prompts/files are **never** written to Google Drive. However, inference still executes in RAM/VRAM on a **Google-managed Colab VM** (not zero-knowledge against Google). **Do not send confidential client/NDA pentest source code, vulnerability evidence, customer PII, or production credentials** to a Colab runtime — use `sth-colab-cyber` for open-source research, CTFs, exploit labs, and non-confidential codebases, and use local/on-prem GPUs for confidential client engagements.
 
 ### 2.1 Trust Boundaries & Data Flow (`Claude Code <-> MBP <-> Colab Project VM <-> Google Cloud`)
 
@@ -195,7 +198,7 @@ Google Colab runtimes execute inside unprivileged containers **without `dockerd`
 | Serving Framework | Target GPUs | Build / Setup & Day-2 Restore | Protocol & Engine Capabilities |
 | --- | --- | --- | --- |
 | **1. `TensorFold Zig` (`tensorfold-native`)** | `H100` (`sm_90`, 80 GB)<br/>`G4` (`sm_120`, 96 GB) | Native Zig `0.17.0` + CUDA SASS build (`-Dsm=90`/`120`, portable `-Dcpu=x86_64_v3`) archived to Google Drive (`~2s` restore on subsequent 24h resets) | Native **OpenAI `/v1`** and **Anthropic `/v1/messages`** in one binary, `xgrammar v0.2.8` constrained tool calling, Virtual-Paged FP8 KV Cache (`PARALLEL=8` on H100 / `12` on G4, `512K–1M` context), `16 GiB` host RAM prompt cache, `DFlash2` speculative decoding, vision (plus video via `libtfvideo` on `qwen38`), and live NVMe `pread()` PLE/n-gram streaming |
-| **2. `ExLlamaV3 v1.7.0` + [`exl3_gateway.py`](exl3_gateway.py)** | `A100` (`sm_80`, 40/80 GB)<br/>`L4` (`sm_89`, 24 GB)<br/>`T4` (`sm_75`, 16 GB) | Prebuilt Linux `x86_64` wheel (~15s install, **zero CUDA/Zig compilation**), `.whl` cached (~15 MB) on Google Drive | Native `Qwen4MoeModel`, `Qwen4MoeVLModel` (vision), `Qwen4ExpMTPModel` (built-in MTP speculative drafting), 4-bit integer KV cache (`-cq 4`), and disk-streamed `PLELayer` (~38.8 GiB). [`exl3_gateway.py`](exl3_gateway.py) applies pure-Python `Qwen4` `GatedResidual` & MTP RMS norm backports onto `v1.7.0`, enforces constant-time `TENSORFOLD_API_KEY` auth, and translates full Claude Code Anthropic `/v1/messages` SSE (`thinking`, `signature_delta`, `output_config.effort`, mid-turn `system`/`developer` roles, `tool_use`/`tool_reference`) |
+| **2. `ExLlamaV3 v1.7.0` + [`exl3_gateway.py`](exl3_gateway.py)** | `A100` (`sm_80`, 40/80 GB)<br/>`L4` (`sm_89`, 24 GB)<br/>`T4` (`sm_75`, 16 GB) | Prebuilt Linux `x86_64` wheel (~15s install, **zero CUDA/Zig compilation**, **SHA-256 verified** against pinned release digests), `.whl` cached (~180 MiB) on Google Drive | Native `Qwen4MoeModel`, `Qwen4MoeVLModel` (vision), `Qwen4ExpMTPModel` (built-in MTP speculative drafting), 4-bit integer KV cache (`-cq 4`), and disk-streamed `PLELayer` (~38.8 GiB). [`exl3_gateway.py`](exl3_gateway.py) applies pure-Python `Qwen4` `GatedResidual` & MTP RMS norm backports onto `v1.7.0`, enforces fail-closed constant-time `TENSORFOLD_API_KEY` auth + browser `Origin:` CSRF protection, and translates full Claude Code Anthropic `/v1/messages` SSE (`thinking`, `signature_delta`, `output_config.effort`, mid-turn `system`/`developer` roles, `tool_use`/`tool_reference`) |
 
 ### 3.2 Quantization & KV Cache Tiers (5 Tiers)
 
@@ -308,7 +311,7 @@ sth-colab-cyber/
 ├── exl3_gateway.py      # Authenticated OpenAI + Anthropic /v1/messages gateway & ExLlamaV3 Qwen4 backports
 ├── colabccc             # Standalone executable Claude Code launcher (macOS Bash 3.2 & Linux compatible)
 ├── colabccc.zsh         # Sourceable zsh/bash wrapper delegating to ./colabccc (preserves caller $PWD)
-├── test_colab_cyber.py                 # 31 offline unit tests (zero Colab calls, zero CU burned)
+├── test_colab_cyber.py                 # 33 offline unit tests (zero Colab calls, zero CU burned)
 ├── assets/demo-colab-claude-code.jpg   # Live A100 + Claude Code demo screenshot
 ├── README.md                           # English documentation
 ├── README.th.md                        # Thai documentation (ภาษาไทย)
@@ -321,7 +324,7 @@ sth-colab-cyber/
 ./run.sh --up-only
 
 export OPENAI_BASE_URL="http://127.0.0.1:8000/v1"
-export OPENAI_API_KEY="colab-local-dev"   # customize via TENSORFOLD_API_KEY=...
+export OPENAI_API_KEY="$(cat ~/.config/colab-cyber/api_key)"   # auto-generated 0600 secret (or custom TENSORFOLD_API_KEY)
 
 curl -sS http://127.0.0.1:8000/v1/models -H "Authorization: Bearer $OPENAI_API_KEY"
 ```
@@ -354,10 +357,11 @@ ssh colab-cyber                   # reuses active ControlMaster (no HTTP 429)
 | `COLAB_GPU` | `auto` | Strict GPU selector (`auto`, `T4`, `L4`, `G4`, `A100`, `H100`) |
 | `COLAB_WAIT_MINUTES` | `20` (`run.sh`) / `0` (`operate.sh`) | Retry budget in minutes on `HTTP 503` pool exhaustion |
 | `COLAB_PORT` | `8000` | Local SSH tunnel and remote loopback port |
-| `TENSORFOLD_API_KEY` | `colab-local-dev` | Shared secret enforced via constant-time check on `/v1/*` |
+| `TENSORFOLD_API_KEY` | `auto` (`~/.config/colab-cyber/api_key`) | 256-bit per-user secret enforced fail-closed via constant-time check on `/v1/*` |
 | `CACHE_WEIGHTS_ON_DRIVE` | `0` | Set `1` (or `--cache-weights`) to mirror downloaded HF snapshots to Google Drive |
 | `COLABCCC_EFFORT` | `high` | Claude Code reasoning effort (`low`, `medium`, `high`, `max`) |
-| `COLABCCC_SKIP_PERMISSIONS` | `1` | Set `0` to prompt before Claude Code tool execution |
+| `COLABCCC_PERMISSION_MODE` | `acceptEdits` | Safe default permission mode (auto-allows project edits, confirms shell commands; press `Shift+Tab` in UI to toggle bypass) |
+| `COLABCCC_SKIP_PERMISSIONS` | `0` | Set `1` (or pass `--yolo`) to launch Claude Code with `--dangerously-skip-permissions` |
 
 ### Isolated Headless ADC (Autonomous Agents)
 

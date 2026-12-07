@@ -55,6 +55,7 @@ One-shot end-to-end options:
   --restart           Restart existing remote tmux server in place (hot-reload)
   --smoke             Run end-to-end smoke checks (401 + math + tool + Anthropic) before Claude Code
   --up-only           Bring up Colab server + SSH tunnel only (do not launch Claude Code)
+  --yolo              Launch Claude Code with --dangerously-skip-permissions (default: acceptEdits + Shift+Tab toggle)
   --rm, --auto-down   Automatically stop the Colab VM & tunnel when Claude Code exits (zero idle burn)
   -h, --help          Show this help
 
@@ -150,6 +151,10 @@ while [[ $# -gt 0 ]]; do
       ;;
     --up-only)
       UP_ONLY=1
+      shift
+      ;;
+    --yolo)
+      export COLABCCC_SKIP_PERMISSIONS=1
       shift
       ;;
     --rm|--auto-down)
@@ -250,7 +255,8 @@ SESSION_SHOW="${COLAB_SESSION:-llm}"
 
 if (( UP_ONLY == 1 )); then
   log "Server + SSH tunnel ready:"
-  log "  OpenAI / Anthropic base URL : http://127.0.0.1:${PORT_SHOW}"
+  log "  OpenAI / Anthropic base URL : http://127.0.0.1:${PORT_SHOW}/v1"
+  log "  API key file (mode 0600)    : ${COLAB_API_KEY_FILE:-${HOME}/.config/colab-cyber/api_key}"
   log "  Launch Claude Code anytime  : ./colabccc"
   log "  Stop Colab VM & billing     : ./run.sh down"
   exit 0

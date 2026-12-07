@@ -11,11 +11,12 @@
 # context_length from /health when available.
 #
 # Usage:
-#   ./colabccc                          # interactive Claude Code (auto-detects model + context)
+#   ./colabccc                          # interactive Claude Code (safe default: acceptEdits + Shift+Tab toggle)
+#   ./colabccc --yolo                   # launch with --dangerously-skip-permissions (or COLABCCC_SKIP_PERMISSIONS=1)
 #   ./colabccc -p 'task'                # one-shot
 #   COLABCCC_1M=1 ./colabccc            # when the Colab server was started at 1M context (or YARN=1)
 #   COLABCCC_EFFORT=medium ./colabccc   # low | medium | high | max (default: high)
-#   COLABCCC_SKIP_PERMISSIONS=0 ./colabccc  # require interactive tool permission prompts
+#   COLABCCC_PERMISSION_MODE=manual ./colabccc  # override default permission mode (default: acceptEdits)
 #   COLAB_PORT=8001 ./colabccc          # connect to a custom tunnel port
 
 set -euo pipefail
@@ -34,9 +35,56 @@ if [[ -z "${CLAUDE_BIN}" ]]; then
 fi
 
 default_port="${COLAB_PORT:-8000}"
-api_key="${COLABCCC_API_KEY:-${TENSORFOLD_API_KEY:-colab-local-dev}}"
 anthropic_base="${COLABCCC_BASE_URL:-http://127.0.0.1:${default_port}}"
 anthropic_base="${anthropic_base%/}"
+
+_file_mode_octal() {
+  if stat -c '%a' "$1" >/dev/null 2>&1; then
+    stat -c '%a' "$1"
+  else
+    stat -f '%Lp' "$1"
+  fi
+}
+
+_file_uid() {
+  if stat -c '%u' "$1" >/dev/null 2>&1; then
+    stat -c '%u' "$1"
+  else
+    stat -f '%u' "$1"
+  fi
+}
+
+api_key="${COLABCCC_API_KEY:-${TENSORFOLD_API_KEY:-}}"
+if [[ -z "${api_key}" ]]; then
+  api_key_file="${COLAB_API_KEY_FILE:-${HOME}/.config/colab-cyber/api_key}"
+  if [[ -f "${api_key_file}" ]]; then
+    key_mode=$(_file_mode_octal "${api_key_file}")
+    key_owner=$(_file_uid "${api_key_file}")
+    key_me=$(id -u)
+    if [[ "${key_owner}" != "${key_me}" ]] || [[ "${key_mode}" != "600" && "${key_mode}" != "400" ]]; then
+      printf 'colabccc: %s must be owned by uid %s with mode 0600 (got uid %s mode %s); run: chmod 600 %s\n' \
+        "${api_key_file}" "${key_me}" "${key_owner}" "${key_mode}" "${api_key_file}" >&2
+      exit 1
+    fi
+    api_key=$(tr -d '\r\n' < "${api_key_file}")
+    if [[ -z "${api_key}" ]]; then
+      printf 'colabccc: %s is empty; delete it to regenerate or set TENSORFOLD_API_KEY\n' "${api_key_file}" >&2
+      exit 1
+    fi
+  else
+    api_key_dir=$(dirname "${api_key_file}")
+    mkdir -p "${api_key_dir}"
+    chmod 700 "${api_key_dir}"
+    (
+      umask 077
+      tmp_key="${api_key_file}.tmp.$$"
+      python3 -c 'import secrets; print(secrets.token_urlsafe(32))' > "${tmp_key}"
+      chmod 600 "${tmp_key}"
+      mv -f "${tmp_key}" "${api_key_file}"
+    )
+    api_key=$(tr -d '\r\n' < "${api_key_file}")
+  fi
+fi
 
 health_json=""
 if ! health_json=$(curl -sf --max-time 2 "${anthropic_base}/health" 2>/dev/null); then
@@ -122,11 +170,39 @@ else
   unset_args+=(-u CLAUDE_CODE_AUTO_COMPACT_WINDOW)
 fi
 
+forward_args=()
+yolo_cli=0
+user_perm_flag=0
+for arg in "$@"; do
+  if [[ "${arg}" == "--yolo" ]]; then
+    yolo_cli=1
+    continue
+  fi
+  case "${arg}" in
+    --dangerously-skip-permissions|--permission-mode|--permission-mode=*)
+      user_perm_flag=1
+      ;;
+  esac
+  forward_args+=("${arg}")
+done
+
+skip_perms="${COLABCCC_SKIP_PERMISSIONS:-0}"
+if (( yolo_cli == 1 )); then
+  skip_perms="1"
+fi
+
 perm_args=()
-if [[ "${COLABCCC_SKIP_PERMISSIONS:-1}" == "1" ]]; then
-  perm_args+=(--dangerously-skip-permissions)
+if (( user_perm_flag == 0 )); then
+  if [[ "${skip_perms}" == "1" ]]; then
+    perm_args+=(--dangerously-skip-permissions)
+  else
+    perm_args+=(--permission-mode "${COLABCCC_PERMISSION_MODE:-acceptEdits}")
+    if [[ "${COLABCCC_ALLOW_SKIP_TOGGLE:-1}" == "1" ]]; then
+      perm_args+=(--allow-dangerously-skip-permissions)
+    fi
+  fi
 fi
 
 exec env "${unset_args[@]}" \
   "${envv[@]}" \
-  "${CLAUDE_BIN}" ${perm_args[@]+"${perm_args[@]}"} --model "${route}" "$@"
+  "${CLAUDE_BIN}" ${perm_args[@]+"${perm_args[@]}"} --model "${route}" ${forward_args[@]+"${forward_args[@]}"}
