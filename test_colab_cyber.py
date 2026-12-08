@@ -394,6 +394,39 @@ class ColabServeQwen4Tests(unittest.TestCase):
         self.assertIn("DFLASH_MODEL=RadixArk/Qwen4-35B-A3B-Dflash2\n", res.stdout)
         self.assertIn("models--RadixArk--Qwen4-35B-A3B-Dflash2", res.stdout)
 
+    def test_qwen4_th_fp8_profile(self) -> None:
+        for trigger in (
+            {"MODEL_PROFILE": "qwen4-th-fp8"},
+            {"MODEL_PROFILE": "qwen4-th"},
+            {"MODEL_PROFILE": "th"},
+        ):
+            env = {**trigger, "COMPUTE_CAP_OVERRIDE": "9.0", "FREE_MIB_OVERRIDE": "80000"}
+            res = self.run_serve("dry-run", extra_env=env)
+            self.assertEqual(res.returncode, 0, msg=res.stderr)
+            out = res.stdout
+            self.assertIn("MODEL_PROFILE=qwen4-th-fp8\n", out)
+            self.assertIn("RECIPE_FAMILY=qwen4\n", out)
+            self.assertIn("CYBER=0\n", out)
+            self.assertIn("MODEL_ID=9meo/Qwen4-35B-A3B-TH-FP8\n", out)
+            self.assertIn("SERVED_NAME=Qwen4-35B-TH-FP8\n", out)
+            self.assertIn(
+                "MODEL_REVISION=d733c54f3393eb6d22518c79962630e02f46d8bf\n", out
+            )
+            self.assertIn("DFLASH_MODEL=RadixArk/Qwen4-35B-A3B-Dflash2\n", out)
+            self.assertIn("models--RadixArk--Qwen4-35B-A3B-Dflash2", out)
+
+    def test_qwen4_th_rejects_a100_sm80(self) -> None:
+        res = self.run_serve(
+            "dry-run",
+            extra_env={
+                "MODEL_PROFILE": "qwen4-th-fp8",
+                "COMPUTE_CAP_OVERRIDE": "8.0",
+                "FREE_MIB_OVERRIDE": "80000",
+            },
+        )
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn("FP8 tensor cores", res.stderr)
+
     def test_qwen4_rejects_a100_sm80_and_l4_24gb(self) -> None:
         res_a100 = self.run_serve(
             "dry-run",
@@ -666,6 +699,25 @@ class OperateTests(unittest.TestCase):
         )
         self.assertEqual(res_fp8_a100.returncode, 2)
         self.assertIn("H100 or G4", res_fp8_a100.stderr)
+
+        # Thai FP8 profile is strict H100/G4 like the other FP8 profiles.
+        res_th_a100 = self.run_operate(
+            "--profile",
+            "qwen4-th-fp8",
+            "plan",
+            extra_env={"COLAB_GPU": "A100"},
+        )
+        self.assertEqual(res_th_a100.returncode, 2)
+        self.assertIn("H100 or G4", res_th_a100.stderr)
+
+        res_th_g4 = self.run_operate(
+            "--profile",
+            "qwen4-th",
+            "plan",
+            extra_env={"COLAB_GPU": "G4"},
+        )
+        self.assertEqual(res_th_g4.returncode, 0, msg=res_th_g4.stderr)
+        self.assertIn("GPU waterfall: G4", res_th_g4.stdout)
 
         # Flexible cyber profile accepts A100 and L4 via automatic EXL3 routing.
         res_cyber_l4 = self.run_operate(

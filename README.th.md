@@ -228,6 +228,7 @@ Google Colab VM รันอยู่ใน unprivileged container ที่ **�
 | **`qwen4`** | **H100/G4:** `Qwen/Qwen4-35B-A3B-FP8` + `RadixArk/Qwen4-35B-A3B-Dflash2`<br/>**A100/L4/T4:** `Mia-AiLab/Qwen4-35B-A3B-EXL3-{24GB,3.5bpw,2.0bpw}` | **`H100 -> G4 -> A100 -> L4`** *(+ `T4` เมื่อส่ง `--gpu T4`)* | รุ่นมาตรฐาน Qwen4-35B-A3B, Apache-2.0 ไม่ต้องใช้ `HF_TOKEN` |
 | **`cyber-frost-35b-fp8`** | [`Blackfrost-AI/Cyber-Frost-35B-FP8`][cyber-frost-hf] @ `dd99f578` + bundled `dflash2/` | เฉพาะ **`H100`** & **`G4`** | `512K` (สูงสุด `1M`), `PARALLEL=8` (`H100`) / `12` (`G4`) |
 | **`qwen4-35b-fp8`** (`qwen4-fp8`) | [`Qwen/Qwen4-35B-A3B-FP8`][qwen4-hf] @ `4d35041f` + [`RadixArk/Qwen4-35B-A3B-Dflash2`][qwen4-dflash-hf] | เฉพาะ **`H100`** & **`G4`** | `512K` (สูงสุด `1M`), `PARALLEL=8` (`H100`) / `12` (`G4`) |
+| **`qwen4-th-fp8`** (`qwen4-th`, `th`, `thai`) | [`9meo/Qwen4-35B-A3B-TH-FP8`][qwen4-th-hf] @ `d733c54f` + [`RadixArk/Qwen4-35B-A3B-Dflash2`][qwen4-dflash-hf] | เฉพาะ **`H100`** & **`G4`** | Qwen4-35B-A3B-FP8 รุ่นมาตรฐานที่ซ่อม `lm_head` (กันไม่ให้ตัวอักษรภาษาอื่นหลุดเข้ามาในคำตอบภาษาไทย); ไม่ต้องใช้ `HF_TOKEN` |
 | **`cyber-frost-35b-exl3`** (`cyber-exl3`) | [`Mia-AiLab/Cyber-Frost-35B-EXL3-{24GB,3.5bpw,2.0bpw}`][cyber-exl3-24gb] via `exllamav3 v1.7.0` + [`exl3_gateway.py`](exl3_gateway.py) | **`A100`**, **`L4`**, **`T4`** (`sm_75+`) | `512K` (`A100` 80G) / `256K` (`A100` 40G) / `128K` (`L4`) / `64K` (`T4`), `-cq 4` |
 | **`qwen4-35b-exl3`** (`qwen4-exl3`) | [`Mia-AiLab/Qwen4-35B-A3B-EXL3-{24GB,3.5bpw,2.0bpw}`][qwen4-exl3-24gb] via `exllamav3 v1.7.0` + [`exl3_gateway.py`](exl3_gateway.py) | **`A100`**, **`L4`**, **`T4`** (`sm_75+`) | ขนาด Context ตาม VRAM เหมือน `cyber-frost-35b-exl3` |
 | **`qwen38-flash-next`** (`qwen38`) | [`nvidia/Qwen3.8-Flash-Next-FP4-Local`](https://huggingface.co/nvidia/Qwen3.8-Flash-Next-FP4-Local) + `ABLIT=1` overlay | เฉพาะ **`G4`** (`96 GB`, `sm_120`) | `262K` (`1M` ด้วย `YARN=1`), TensorFold Zig v1.1.4 + 25 patches |
@@ -353,7 +354,7 @@ ssh colab-cyber                   # เกาะ ControlMaster เดิมไ�
 
 | Environment Variable | ค่าเริ่มต้น | หน้าที่ |
 | --- | --- | --- |
-| `MODEL_PROFILE` | `cyber` | โปรไฟล์โมเดล (`cyber`, `qwen4`, `cyber-frost-35b-fp8`, `qwen4-35b-fp8`, `cyber-frost-35b-exl3`, `qwen4-35b-exl3`, `qwen38-flash-next`, `auto`) |
+| `MODEL_PROFILE` | `cyber` | โปรไฟล์โมเดล (`cyber`, `qwen4`, `cyber-frost-35b-fp8`, `qwen4-35b-fp8`, `qwen4-th-fp8`, `cyber-frost-35b-exl3`, `qwen4-35b-exl3`, `qwen38-flash-next`, `auto`) |
 | `COLAB_GPU` | `auto` | เลือกรุ่นการ์ดจอ (`auto`, `T4`, `L4`, `G4`, `A100`, `H100`) |
 | `COLAB_WAIT_MINUTES` | `20` (`run.sh`) / `0` (`operate.sh`) | ระยะเวลา retry (นาที) เมื่อ pool คืน `HTTP 503` |
 | `COLAB_PORT` | `8000` | พอร์ต SSH Tunnel ฝั่ง Local และ Loopback ฝั่ง VM |
@@ -413,6 +414,7 @@ PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s . -p 'test_*.py' -v
 [google-ai-plans]: https://one.google.com/intl/en_th/about/google-ai-plans/
 [cyber-frost-hf]: https://huggingface.co/Blackfrost-AI/Cyber-Frost-35B-FP8
 [qwen4-hf]: https://huggingface.co/Qwen/Qwen4-35B-A3B-FP8
+[qwen4-th-hf]: https://huggingface.co/9meo/Qwen4-35B-A3B-TH-FP8
 [qwen4-dflash-hf]: https://huggingface.co/RadixArk/Qwen4-35B-A3B-Dflash2
 [cyber-exl3-24gb]: https://huggingface.co/Mia-AiLab/Cyber-Frost-35B-EXL3-24GB
 [qwen4-exl3-24gb]: https://huggingface.co/Mia-AiLab/Qwen4-35B-A3B-EXL3-24GB

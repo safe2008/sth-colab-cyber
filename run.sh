@@ -8,6 +8,7 @@
 #   ./run.sh --gpu A100                           # Pin A100 (80G -> 40G)
 #   ./run.sh --gpu L4                             # Instant midday fallback on L4 (24 GB, 3.5bpw EXL3)
 #   ./run.sh --profile qwen4                      # Stock Qwen4-35B-A3B across H100->G4->A100->L4
+#   ./run.sh --profile qwen4-th --gpu G4          # Thai lm_head repair (Qwen4-35B-A3B-TH-FP8) on H100/G4
 #   ./run.sh --profile qwen38-flash-next          # Qwen3.8-Flash-Next NVFP4 on G4 (96 GB Blackwell)
 #   ./run.sh --cache-weights                      # Also mirror HF weights into Google Drive
 #   ./run.sh --rm                                 # Auto-stop Colab VM immediately when exiting Claude Code
@@ -42,6 +43,7 @@ One-shot end-to-end options:
                         qwen4                 Stock Qwen4-35B-A3B (H100/G4 FP8 -> A100/L4/T4 EXL3, ungated)
                         cyber-frost-35b-fp8   Strict H100 & G4 TensorFold FP8 + DFlash2
                         qwen4-35b-fp8         Strict H100 & G4 TensorFold FP8 + DFlash2
+                        qwen4-th-fp8          Thai lm_head repair (H100 & G4 FP8 only; alias: qwen4-th)
                         cyber-frost-35b-exl3  A100/L4/T4 ExLlamaV3 v1.7.0 + MTP
                         qwen4-35b-exl3        A100/L4/T4 ExLlamaV3 v1.7.0 + MTP
                         qwen38-flash-next     Strict G4 (96 GB Blackwell) NVFP4 + ABLIT=1
@@ -65,6 +67,7 @@ Examples:
   ./run.sh --gpu A100 --cache-weights               # Pin A100 & mirror weights on Google Drive
   ./run.sh --gpu L4                                 # Fast ~3-5 CU/hr L4 (24 GB, 3.5bpw EXL3)
   ./run.sh --profile qwen4 --up-only                # Stock Qwen4 API on http://127.0.0.1:8000/v1
+  ./run.sh --profile qwen4-th --gpu G4              # Thai lm_head repair (9meo/Qwen4-35B-A3B-TH-FP8; H100/G4)
   HF_TOKEN=... ./run.sh --profile qwen38-flash-next # Qwen3.8-Flash-Next (ABLIT=1) on G4 96 GB
   ./run.sh -- -p "Review auth.py for IDOR bugs"     # One-shot Claude Code prompt
   ./run.sh down                                     # Stop Colab VM & verify zero active sessions

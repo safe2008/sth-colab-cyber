@@ -5,6 +5,7 @@
 #   - qwen4                : Qwen4-35B-A3B across H100 -> G4 (FP8 TensorFold) -> A100 -> L4 (EXL3)
 #   - cyber-frost-35b-fp8  : Blackfrost-AI/Cyber-Frost-35B-FP8 + Cyber-Frost-35B-DFlash2 (strict H100 & G4)
 #   - qwen4-35b-fp8        : Qwen/Qwen4-35B-A3B-FP8 + RadixArk/Qwen4-35B-A3B-Dflash2 (strict H100 & G4)
+#   - qwen4-th-fp8         : 9meo/Qwen4-35B-A3B-TH-FP8 (Thai lm_head repair) + RadixArk/Qwen4-35B-A3B-Dflash2 (strict H100 & G4)
 #   - cyber-frost-35b-exl3 : Mia-AiLab/Cyber-Frost-35B-EXL3-{24GB,3.5bpw,2.0bpw} (ExLlamaV3 v1.7.0, A100/L4/T4)
 #   - qwen4-35b-exl3       : Mia-AiLab/Qwen4-35B-A3B-EXL3-{24GB,3.5bpw,2.0bpw} (ExLlamaV3 v1.7.0, A100/L4/T4)
 #   - qwen38-flash-next    : nvidia/Qwen3.8-Flash-Next-FP4-Local + ABLIT=1 overlay (strict G4 only)
@@ -25,7 +26,7 @@
 #
 # Environment overrides:
 #   MODEL_PROFILE=cyber           cyber (default) | qwen4 | auto | cyber-frost-35b-fp8 | qwen4-35b-fp8 |
-#                                 cyber-frost-35b-exl3 | qwen4-35b-exl3 | qwen38-flash-next
+#                                 qwen4-th-fp8 | cyber-frost-35b-exl3 | qwen4-35b-exl3 | qwen38-flash-next
 #                                 (aliases: cyber-frost, qwen4-fp8, cyber-exl3, qwen4-exl3, qwen38, flash-next)
 #   CYBER=1|0                     1 (default) -> Cyber-Frost-35B; set CYBER=0 without MODEL_PROFILE for stock Qwen4-35B
 #   COLAB_SESSION=llm             Colab session name
@@ -77,7 +78,7 @@ POSITIONAL=()
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --profile)
-      [[ $# -ge 2 ]] || usage_die "--profile requires a value (cyber | qwen4 | auto | cyber-frost-35b-fp8 | qwen4-35b-fp8 | cyber-frost-35b-exl3 | qwen4-35b-exl3 | qwen38-flash-next)"
+      [[ $# -ge 2 ]] || usage_die "--profile requires a value (cyber | qwen4 | auto | cyber-frost-35b-fp8 | qwen4-35b-fp8 | qwen4-th-fp8 | cyber-frost-35b-exl3 | qwen4-35b-exl3 | qwen38-flash-next)"
       PROFILE_CLI="$2"
       shift 2
       ;;
@@ -212,6 +213,10 @@ case "$MODEL_PROFILE_RAW" in
     MODEL_PROFILE="qwen4-35b-fp8"
     CYBER=0
     ;;
+  qwen4-th-fp8|qwen4-th|th|thai)
+    MODEL_PROFILE="qwen4-th-fp8"
+    CYBER=0
+    ;;
   cyber-frost-35b-exl3|cyber-exl3)
     MODEL_PROFILE="cyber-frost-35b-exl3"
     CYBER=1
@@ -225,7 +230,7 @@ case "$MODEL_PROFILE_RAW" in
     CYBER=0
     ;;
   *)
-    usage_die "Unknown MODEL_PROFILE='$MODEL_PROFILE_RAW' (expected: auto | cyber | qwen4 | cyber-frost-35b-fp8 | qwen4-35b-fp8 | cyber-frost-35b-exl3 | qwen4-35b-exl3 | qwen38-flash-next)"
+    usage_die "Unknown MODEL_PROFILE='$MODEL_PROFILE_RAW' (expected: auto | cyber | qwen4 | cyber-frost-35b-fp8 | qwen4-35b-fp8 | qwen4-th-fp8 | cyber-frost-35b-exl3 | qwen4-35b-exl3 | qwen38-flash-next)"
     ;;
 esac
 
@@ -264,7 +269,7 @@ validate_profile_gpu() {
         usage_die "MODEL_PROFILE=qwen38-flash-next requires G4 (Blackwell sm_120 + 96 GB VRAM), not '$gpu'. For H100 (80 GB sm_90), use MODEL_PROFILE=cyber-frost-35b-fp8; for A100/L4/T4, use MODEL_PROFILE=cyber (or cyber-frost-35b-exl3)."
       fi
       ;;
-    cyber-frost-35b-fp8|qwen4-35b-fp8)
+    cyber-frost-35b-fp8|qwen4-35b-fp8|qwen4-th-fp8)
       case "$gpu" in
         H100|G4) ;;
         *) usage_die "MODEL_PROFILE=$prof requires FP8 tensor cores and >=52 GiB VRAM (H100 or G4), not '$gpu'. Use --profile cyber (or cyber-frost-35b-exl3) to run on A100/L4/T4." ;;
@@ -300,7 +305,7 @@ else
     cyber|qwen4)
       GPU_CANDIDATES=(H100 G4 A100 L4)
       ;;
-    cyber-frost-35b-fp8|qwen4-35b-fp8)
+    cyber-frost-35b-fp8|qwen4-35b-fp8|qwen4-th-fp8)
       GPU_CANDIDATES=(H100 G4)
       ;;
     cyber-frost-35b-exl3|qwen4-35b-exl3)
