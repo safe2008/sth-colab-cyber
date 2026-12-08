@@ -5,6 +5,8 @@
 #                            (MiaAI-Lab/Qwen4-35B-FP8-DGX-Spark CYBER=1; ungated; H100 & G4)
 #   - qwen4-35b-fp8        : Qwen/Qwen4-35B-A3B-FP8 + RadixArk/Qwen4-35B-A3B-Dflash2
 #                            (MiaAI-Lab/Qwen4-35B-FP8-DGX-Spark CYBER=0; ungated; H100 & G4)
+#   - qwen4-th-fp8         : 9meo/Qwen4-35B-A3B-TH-FP8 (Thai lm_head repair) + RadixArk
+#                            /Qwen4-35B-A3B-Dflash2 (CYBER=0 base + 1 swapped tensor; ungated; H100 & G4)
 #   - cyber-frost-35b-exl3 : Mia-AiLab/Cyber-Frost-35B-EXL3-{24GB,3.5bpw,2.0bpw} via
 #                            ExLlamaV3 v1.7.0 prebuilt wheel + exl3_gateway.py (A100, L4, T4; ungated)
 #   - qwen4-35b-exl3       : Mia-AiLab/Qwen4-35B-A3B-EXL3-{24GB,3.5bpw,2.0bpw} via
@@ -22,9 +24,9 @@
 #
 # Environment overrides (or $DRIVE_ROOT/local.env with mode 0600):
 #   MODEL_PROFILE            qwen38-flash-next | cyber-frost-35b-fp8 | qwen4-35b-fp8 |
-#                            cyber-frost-35b-exl3 | qwen4-35b-exl3 | auto
+#                            qwen4-th-fp8 | cyber-frost-35b-exl3 | qwen4-35b-exl3 | auto
 #                            (aliases: qwen38, flash-next, cyber, cyber-frost, qwen4,
-#                             cyber-exl3, qwen4-exl3)
+#                             qwen4-th, th, thai, cyber-exl3, qwen4-exl3)
 #   CYBER=0|1                Shorthand for Cyber-Frost (FP8 on H100/G4; EXL3 on A100/L4/T4)
 #   ABLIT=1|0                qwen38-flash-next only: 1 (default, gated Keys overlay) or 0
 #   DFLASH=1|0               qwen4 FP8 profiles: 1 (default, DFlash2 drafter) or 0 (built-in MTP)
@@ -300,6 +302,9 @@ else
     qwen4-35b-fp8|qwen4-fp8)
       MODEL_PROFILE="qwen4-35b-fp8"
       ;;
+    qwen4-th-fp8|qwen4-th|th|thai)
+      MODEL_PROFILE="qwen4-th-fp8"
+      ;;
     cyber-frost-35b-exl3|cyber-exl3)
       MODEL_PROFILE="cyber-frost-35b-exl3"
       ;;
@@ -321,11 +326,12 @@ else
       fi
       ;;
     *)
-      die "Unknown MODEL_PROFILE='$MODEL_PROFILE_RAW' (expected: qwen38-flash-next | cyber-frost-35b-fp8 | qwen4-35b-fp8 | cyber-frost-35b-exl3 | qwen4-35b-exl3 | auto)"
+      die "Unknown MODEL_PROFILE='$MODEL_PROFILE_RAW' (expected: qwen38-flash-next | cyber-frost-35b-fp8 | qwen4-35b-fp8 | qwen4-th-fp8 | cyber-frost-35b-exl3 | qwen4-35b-exl3 | auto)"
       ;;
   esac
 fi
 
+TH=0
 case "$MODEL_PROFILE" in
   qwen38-flash-next)
     RECIPE_FAMILY="qwen38"
@@ -338,6 +344,11 @@ case "$MODEL_PROFILE" in
   qwen4-35b-fp8)
     RECIPE_FAMILY="qwen4"
     CYBER=0
+    ;;
+  qwen4-th-fp8)
+    RECIPE_FAMILY="qwen4"
+    CYBER=0
+    TH=1
     ;;
   cyber-frost-35b-exl3)
     RECIPE_FAMILY="exl3"
@@ -391,6 +402,11 @@ elif [[ "$RECIPE_FAMILY" == "qwen4" ]]; then
   WITH_VIDEO="${WITH_VIDEO:-0}"
   CYBER_MODEL_REVISION="${CYBER_MODEL_REVISION:-dd99f578ab0e88d2e55eed13ee297dd5662b9953}"
   QWEN4_DFLASH_REVISION="${QWEN4_DFLASH_REVISION:-cb9d9b21871526620506c9a6fb4d3f5ffff1bdc7}"
+  # Thai FP8 (qwen4-th-fp8): Qwen/Qwen4-35B-A3B-FP8 with a repaired lm_head that
+  # stops foreign-script tokens leaking into Thai answers; shares the base
+  # RadixArk DFlash2 drafter (only lm_head differs from the stock base).
+  TH_MODEL_ID="${TH_MODEL_ID:-9meo/Qwen4-35B-A3B-TH-FP8}"
+  TH_MODEL_REVISION="${TH_MODEL_REVISION:-d733c54f3393eb6d22518c79962630e02f46d8bf}"
   CYBER_DFLASH_REVISION="${CYBER_DFLASH_REVISION:-25e32e51fafed76458fcd12c9581183178f2f0f5}"
   ZIG_VERSION="${ZIG_VERSION:-0.17.0}"
   ZIG_SHA256="${ZIG_SHA256:-1cbe9df9f27e6b78d14ccbca43b6703a404ef79ef1c463de901d7f088d4e2026}"
@@ -568,10 +584,17 @@ if [[ "$RECIPE_FAMILY" == "qwen38" ]]; then
   fi
   MODEL_PATH="$HF_CACHE/$(model_sub)"
 elif [[ "$RECIPE_FAMILY" == "qwen4" ]]; then
-  # qwen4 family: Cyber-Frost-35B-FP8 (CYBER=1) or Qwen/Qwen4-35B-A3B-FP8 (CYBER=0)
+  # qwen4 family: Cyber-Frost-35B-FP8 (CYBER=1), Qwen/Qwen4-35B-A3B-FP8 (CYBER=0),
+  # or 9meo/Qwen4-35B-A3B-TH-FP8 Thai lm_head repair (TH=1, CYBER=0).
   if [[ "$CYBER" == 1 ]]; then
     MODEL_REVISION="${MODEL_REVISION:-$CYBER_MODEL_REVISION}"
     DFLASH_REVISION="${DFLASH_REVISION:-$CYBER_DFLASH_REVISION}"
+  elif [[ "$TH" == 1 ]]; then
+    # Override the stock MODEL_ID/SERVED_NAME set by the upstream recipe config.sh.
+    MODEL_ID="$TH_MODEL_ID"
+    SERVED_NAME="Qwen4-35B-TH-FP8"
+    MODEL_REVISION="${MODEL_REVISION:-$TH_MODEL_REVISION}"
+    DFLASH_REVISION="${DFLASH_REVISION:-$QWEN4_DFLASH_REVISION}"
   else
     MODEL_REVISION="${MODEL_REVISION:-$QWEN4_MODEL_REVISION}"
     DFLASH_REVISION="${DFLASH_REVISION:-$QWEN4_DFLASH_REVISION}"
